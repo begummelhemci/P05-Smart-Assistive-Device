@@ -34,21 +34,17 @@ bool near(float actual, float expected, float tolerance) {
 }
 
 // Upright, still cane with valid readings
-SensorData sample(uint32_t t, float d1, bool v1 = true,
-                  float d2 = NaN, bool v2 = false) {
+SensorData sample(uint32_t t, float distance, bool valid = true) {
     SensorData s{};
     s.timestamp_ms = t;
-    s.distance_cm = d1;
-    s.distance_valid = v1;
-    s.distance2_cm = d2;
-    s.distance2_valid = v2;
+    s.distance_cm = distance;
+    s.distance_valid = valid;
     s.accel_x = 0.0f;
     s.accel_y = 0.0f;
     s.accel_z = G;
     s.gyro_x = 0.0f;
     s.gyro_y = 0.0f;
     s.gyro_z = 0.0f;
-    s.tilt_deg = 0.0f;
     s.motion_valid = true;
     s.battery_v = NaN;
     s.battery_valid = false;
@@ -174,20 +170,7 @@ int main() {
         check("Very slow approach: no TTC", std::isinf(out.ttc_s), out.ttc_s);
     }
 
-    // 4. TWO ULTRASONIC SENSORS
-    {
-        SensorProcessor p;
-        ProcessedData out = p.update(sample(0, 150, true, 90, true));
-        check("Nearest of two sensors is used", near(out.distance_cm, 90.0f, 0.01f), out.distance_cm);
-        check("Per sensor values are kept",
-              near(out.distance1_cm, 150.0f, 0.01f) && near(out.distance2_cm, 90.0f, 0.01f));
-
-        SensorProcessor q;
-        out = q.update(sample(0, NaN, false, 70, true));
-        check("Second sensor alone is enough", out.distance_valid && near(out.distance_cm, 70.0f, 0.01f));
-    }
-
-    // 5. UNITS AND TILT
+    // 4. UNITS AND TILT
     {
         SensorProcessor p;
         ProcessedData out = p.update(motion(0, 0, 0, 1));
@@ -221,7 +204,7 @@ int main() {
         check("Invalid motion data: tilt NaN", !out.motion_valid && std::isnan(out.tilt_deg));
     }
 
-    // 6. FALL DETECTION
+    // 5. FALL DETECTION
     {
         SensorProcessor p;
         ProcessedData out{};
@@ -270,7 +253,7 @@ int main() {
         check("Alarm stops after 10 s even if cane stays down", alarmSeen && !out.fall_detected);
     }
 
-    // 7. BATTERY
+    // 6. BATTERY
     {
         SensorProcessor p;
         SensorData s = sample(0, 250);
@@ -283,7 +266,7 @@ int main() {
         check("Unknown battery is not low", !p.update(s).battery_low);
     }
 
-    // 8. TOGETHER WITH OBSTACLE DETECTION
+    // 7. TOGETHER WITH OBSTACLE DETECTION
     {
         SensorProcessor p;
         RiskLevel risk = RiskLevel::SAFE;

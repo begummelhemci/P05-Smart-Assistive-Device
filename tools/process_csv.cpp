@@ -72,7 +72,7 @@ int main(int argc, char** argv) {
     const std::vector<std::string> header = split(line);
 
     std::cout << "timestamp_ms,distance_cm,distance_valid,approach_speed_cm_s,ttc_s,"
-                 "distance1_cm,distance2_cm,tilt_deg,total_accel_g,motion_valid,"
+                 "tilt_deg,total_accel_g,motion_valid,"
                  "free_fall,fall_detected,battery_v,battery_valid,battery_low\n";
 
     SensorProcessor processor;
@@ -87,24 +87,20 @@ int main(int argc, char** argv) {
         SensorData s{};
         s.timestamp_ms = static_cast<uint32_t>(row.number("timestamp_ms"));
         s.distance_cm = row.number("distance_cm");
-        s.distance2_cm = row.number("distance2_cm");
         s.accel_x = row.number("accel_x");
         s.accel_y = row.number("accel_y");
         s.accel_z = row.number("accel_z");
         s.gyro_x = row.number("gyro_x");
         s.gyro_y = row.number("gyro_y");
         s.gyro_z = row.number("gyro_z");
-        s.tilt_deg = row.number("tilt_deg");
         s.battery_v = row.number("battery_v");
         s.distance_valid = row.flag("distance_valid");
-        s.distance2_valid = row.flag("distance2_valid");
         s.motion_valid = row.flag("motion_valid");
         s.battery_valid = row.flag("battery_valid");
 
         const ProcessedData p = processor.update(s);
         std::cout << p.timestamp_ms << ',' << fmt(p.distance_cm) << ',' << fmt(p.distance_valid) << ','
                   << fmt(p.approach_speed_cm_s) << ',' << fmt(p.ttc_s) << ','
-                  << fmt(p.distance1_cm) << ',' << fmt(p.distance2_cm) << ','
                   << fmt(p.tilt_deg) << ',' << fmt(p.total_accel_g) << ',' << fmt(p.motion_valid) << ','
                   << fmt(p.free_fall) << ',' << fmt(p.fall_detected) << ','
                   << fmt(p.battery_v) << ',' << fmt(p.battery_valid) << ',' << fmt(p.battery_low) << '\n';

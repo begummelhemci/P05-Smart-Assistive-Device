@@ -43,15 +43,11 @@ struct ProcessingConfig {
 struct ProcessedData {
     uint32_t timestamp_ms;
 
-    // Distance: nearest valid sensor after median filtering
+    // Distance from the forward ultrasonic sensor after median filtering
     float distance_cm;          // NaN when invalid
     bool distance_valid;
     float approach_speed_cm_s;  // positive = obstacle getting closer
     float ttc_s;                // time to collision, +infinity when not approaching
-
-    // Per sensor filtered distance (NaN when that sensor is invalid)
-    float distance1_cm;
-    float distance2_cm;
 
     // Motion
     float tilt_deg;             // 0 = upright, 90 = lying
@@ -66,7 +62,7 @@ struct ProcessedData {
     bool battery_low;
 };
 
-// Processing for one ultrasonic sensor (median filter, approach speed, TTC)
+// Processing for the ultrasonic sensor (median filter, approach speed, TTC)
 class DistanceFilter {
 public:
     static const int MAX_MEDIAN_SIZE = 5;
@@ -111,8 +107,7 @@ private:
     void updateFall(uint32_t now, ProcessedData& out);
 
     ProcessingConfig config_;
-    DistanceFilter distance1_;
-    DistanceFilter distance2_;
+    DistanceFilter distance_;
 
     bool hasMotion_;
     uint32_t lastMotionMs_;

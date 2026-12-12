@@ -16,8 +16,7 @@ sys.path.insert(0, os.path.join(ROOT, "analysis"))
 from sensor_processing import read_sensor_csv, process_rows, PROCESSED_COLUMNS  # noqa: E402
 
 TOLERANCE = {"tilt_deg": 0.05, "total_accel_g": 1e-3, "approach_speed_cm_s": 0.05,
-             "ttc_s": 0.01, "distance_cm": 1e-3, "distance1_cm": 1e-3, "distance2_cm": 1e-3,
-             "battery_v": 1e-3}
+             "ttc_s": 0.01, "distance_cm": 1e-3, "battery_v": 1e-3}
 
 
 def as_value(text):

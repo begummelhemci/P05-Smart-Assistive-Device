@@ -26,10 +26,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT_DIR = os.path.join(HERE, "data")
 
 COLUMNS = [
-    "timestamp_ms", "distance_cm", "distance2_cm",
+    "timestamp_ms", "distance_cm",
     "accel_x", "accel_y", "accel_z", "gyro_x", "gyro_y", "gyro_z",
-    "tilt_deg", "battery_v",
-    "distance_valid", "distance2_valid", "motion_valid", "battery_valid",
+    "battery_v",
+    "distance_valid", "motion_valid", "battery_valid",
     "scenario", "true_distance_cm",
 ]
 
@@ -75,19 +75,14 @@ class Generator:
         gz = rng.gauss(0, 0.01)
 
         d = self.ultrasonic(true_cm)
-        horizontal = math.hypot(ax, ay)
-        tilt = math.degrees(math.atan2(horizontal, az))
 
         self.rows.append({
             "timestamp_ms": self.t,
             "distance_cm": d,
-            "distance2_cm": None,
             "accel_x": ax, "accel_y": ay, "accel_z": az,
             "gyro_x": gx, "gyro_y": gy, "gyro_z": gz,
-            "tilt_deg": tilt,
             "battery_v": None,
             "distance_valid": d is not None,
-            "distance2_valid": False,
             "motion_valid": True,
             "battery_valid": False,
             "scenario": scenario,

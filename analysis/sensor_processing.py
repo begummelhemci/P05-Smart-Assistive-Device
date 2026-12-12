@@ -103,13 +103,11 @@ class DistanceFilter:
 class SensorProcessor:
     def __init__(self, config=None):
         self.config = config or ProcessingConfig()
-        self.d1 = DistanceFilter(self.config)
-        self.d2 = DistanceFilter(self.config)
+        self.distance = DistanceFilter(self.config)
         self.reset()
 
     def reset(self):
-        self.d1.reset()
-        self.d2.reset()
+        self.distance.reset()
         self.has_motion = False
         self.last_motion_ms = 0
         self.pitch = 0.0
@@ -127,26 +125,12 @@ class SensorProcessor:
         t = int(raw["timestamp_ms"])
         out = {"timestamp_ms": t}
 
-        self.d1.update(t, raw.get("distance_cm"), raw.get("distance_valid", False))
-        self.d2.update(t, raw.get("distance2_cm"), raw.get("distance2_valid", False))
-        out["distance1_cm"] = self.d1.distance_cm()
-        out["distance2_cm"] = self.d2.distance_cm()
-
-        out["distance_valid"] = self.d1.valid or self.d2.valid
-        dist, speed, ttc = NAN, 0.0, INF
-        first = True
-        for f in (self.d1, self.d2):
-            if not f.valid:
-                continue
-            if first or f.distance_cm() < dist:
-                dist = f.distance_cm()
-            if first or f.speed > speed:
-                speed = f.speed
-            ttc = min(ttc, f.ttc_s())
-            first = False
-        out["distance_cm"] = dist
-        out["approach_speed_cm_s"] = speed
-        out["ttc_s"] = ttc
+        d = self.distance
+        d.update(t, raw.get("distance_cm"), raw.get("distance_valid", False))
+        out["distance_valid"] = d.valid
+        out["distance_cm"] = d.distance_cm()
+        out["approach_speed_cm_s"] = d.speed if d.valid else 0.0
+        out["ttc_s"] = d.ttc_s()
 
         self._update_motion(raw, out)
         self._update_fall(t, out)
@@ -250,7 +234,7 @@ def read_sensor_csv(path):
         rows = []
         for r in csv.DictReader(f):
             row = {k: _parse(v) for k, v in r.items()}
-            for flag in ("distance_valid", "distance2_valid", "motion_valid", "battery_valid"):
+            for flag in ("distance_valid", "motion_valid", "battery_valid"):
                 row[flag] = row.get(flag) is True
             rows.append(row)
     return rows
@@ -258,7 +242,7 @@ def read_sensor_csv(path):
 
 PROCESSED_COLUMNS = [
     "timestamp_ms", "distance_cm", "distance_valid", "approach_speed_cm_s", "ttc_s",
-    "distance1_cm", "distance2_cm", "tilt_deg", "total_accel_g", "motion_valid",
+    "tilt_deg", "total_accel_g", "motion_valid",
     "free_fall", "fall_detected", "battery_v", "battery_valid", "battery_low",
 ]
 

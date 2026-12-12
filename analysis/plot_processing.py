@@ -124,12 +124,17 @@ def plot_ttc(rows, processed, title, path):
     plt.close(fig)
 
 
+def accel_only_tilt(r):
+    """Tilt from the accelerometer alone, without the gyro (for comparison)."""
+    return math.degrees(math.atan2(math.hypot(r["accel_x"], r["accel_y"]), r["accel_z"]))
+
+
 def plot_motion(cases, path):
     fig, axes = plt.subplots(2, len(cases), figsize=(10, 5.5), sharey="row")
     for col, (title, rows, processed) in enumerate(cases):
         t = seconds(rows)
         ax = axes[0][col]
-        ax.plot(t, [r["tilt_deg"] for r in rows], color=RAW_COLOR, lw=1, label="Accelerometer only")
+        ax.plot(t, [accel_only_tilt(r) for r in rows], color=RAW_COLOR, lw=1, label="Accelerometer only")
         ax.plot(t, [p["tilt_deg"] for p in processed], color=FILTERED_COLOR, lw=2,
                 label="Complementary filter")
         ax.axhline(60, color=ACCENT, ls="--", lw=1)

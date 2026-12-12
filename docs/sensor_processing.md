@@ -15,7 +15,7 @@ Turkish version: [sensor_processing_diagram_tr.png](sensor_processing_diagram_tr
 | File | What it is |
 |---|---|
 | `include/sensor_processing.h`, `src/sensor_processing.cpp` | The processing layer. Standard C++ only (no Arduino calls), so it runs on the ESP32-S3 and on a PC. |
-| `test/test_sensor_processing.cpp` | 35 tests, same style as `test_obstacle_detection.cpp`. |
+| `test/test_sensor_processing.cpp` | 32 tests, same style as `test_obstacle_detection.cpp`. |
 | `analysis/sensor_processing.py` | The same algorithm in Python, for plots and data analysis. |
 | `analysis/generate_test_data.py` | Synthetic test data with realistic sensor problems (noise, wrong echoes, missing echoes, walking vibration). **Not real sensor data.** |
 | `analysis/plot_processing.py` | Runs the processing and draws the raw vs. filtered plots in `analysis/figures/`. |
@@ -45,10 +45,9 @@ void loop() {
 
 | Field | Meaning |
 |---|---|
-| `distance_cm`, `distance_valid` | Median-filtered distance (nearest valid sensor). NaN and `false` after 500 ms without a valid echo. |
+| `distance_cm`, `distance_valid` | Median-filtered distance from the forward ultrasonic sensor. NaN and `false` after 500 ms without a valid echo. |
 | `approach_speed_cm_s` | Positive = obstacle getting closer. |
 | `ttc_s` | Time to collision = distance / speed. `+infinity` when not approaching (or slower than 10 cm/s); `detectObstacle()` already ignores non-finite TTC. |
-| `distance1_cm`, `distance2_cm` | Filtered value per ultrasonic sensor (the second one is optional). |
 | `tilt_deg` | Angle from vertical, complementary filter (gyro + accelerometer). |
 | `total_accel_g`, `free_fall` | Total acceleration in g; `free_fall` when below 0.4 g. |
 | `fall_detected` | Free fall, then lying (> 60°) for 1 s. Ends when the cane is picked up (< 30°) or after 10 s. Laying the cane down without free fall does **not** trigger it. |
@@ -92,8 +91,8 @@ From `analysis/results/summary.txt`:
 
 ## Open points for the team
 
-1. **Sample interval.** The design is 50 ms (20 Hz). The mock firmware uses 150 ms
-   because of the gap between two ultrasonic sensors. The median filter lags about
+1. **Sample interval.** The design is 50 ms (20 Hz). The cane has one ultrasonic
+   sensor, so there is no need for a gap between sensors. The median filter lags about
    two samples behind, so at 150 ms the obstacle looks up to 30 cm farther away than
    it is while walking. Walking at 70 cm/s, 20 synthetic runs each
    (`python analysis/compare_settings.py`):
@@ -104,15 +103,14 @@ From `analysis/results/summary.txt`:
    | 150 ms | 3 | 11.6 cm | 6.8 % |
    | 150 ms | 5 | 20.3 cm | 52.8 % |
 
-   The component list has only **one** HC-SR04, so 50 ms is possible. If 150 ms stays,
+   The firmware should sample every 50 ms. If a longer interval is needed,
    set `ProcessingConfig::medianSize = 3`.
-2. **Second ultrasonic sensor.** The code supports it, but the component list has one.
-3. **HC-SR04 is a 5 V sensor.** Its Echo output is 5 V and the ESP32-S3 pins are not
+2. **HC-SR04 is a 5 V sensor.** Its Echo output is 5 V and the ESP32-S3 pins are not
    5 V tolerant: the Echo line needs a voltage divider (for example 1 kΩ + 2 kΩ).
-4. **Tilt while walking.** A long cane is held at an angle. The real angle while
+3. **Tilt while walking.** A long cane is held at an angle. The real angle while
    walking must be measured, so the 60° "lying" limit does not cause false fall alarms.
-5. **No echo at all** gives `distance_valid = false`, which `detectObstacle()` reports
+4. **No echo at all** gives `distance_valid = false`, which `detectObstacle()` reports
    as `UNRELIABLE`. With an HC-SR04 this also happens when nothing is within 4 m.
    We should agree how the warning system reacts to it.
-6. All numbers above come from synthetic data. They must be repeated with the real
+5. All numbers above come from synthetic data. They must be repeated with the real
    sensors.

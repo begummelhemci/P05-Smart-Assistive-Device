@@ -119,13 +119,12 @@ float DistanceFilter::ttcS() const {
 // ============================================================
 
 SensorProcessor::SensorProcessor(const ProcessingConfig& config)
-    : config_(config), distance1_(config_), distance2_(config_) {
+    : config_(config), distance_(config_) {
     reset();
 }
 
 void SensorProcessor::reset() {
-    distance1_.reset();
-    distance2_.reset();
+    distance_.reset();
 
     hasMotion_ = false;
     lastMotionMs_ = 0;
@@ -147,35 +146,12 @@ ProcessedData SensorProcessor::update(const SensorData& raw) {
     out.timestamp_ms = raw.timestamp_ms;
 
     // ---------- Distance ----------
-    distance1_.update(raw.timestamp_ms, raw.distance_cm, raw.distance_valid);
-    distance2_.update(raw.timestamp_ms, raw.distance2_cm, raw.distance2_valid);
+    distance_.update(raw.timestamp_ms, raw.distance_cm, raw.distance_valid);
 
-    out.distance1_cm = distance1_.distanceCm();
-    out.distance2_cm = distance2_.distanceCm();
-
-    // Use the most dangerous value of the valid sensors
-    out.distance_valid = distance1_.valid() || distance2_.valid();
-    out.distance_cm = NaN;
-    out.approach_speed_cm_s = 0.0f;
-    out.ttc_s = INF;
-
-    const DistanceFilter* filters[2] = {&distance1_, &distance2_};
-    bool first = true;
-    for (const DistanceFilter* f : filters) {
-        if (!f->valid()) {
-            continue;
-        }
-        if (first || f->distanceCm() < out.distance_cm) {
-            out.distance_cm = f->distanceCm();
-        }
-        if (first || f->approachSpeedCmS() > out.approach_speed_cm_s) {
-            out.approach_speed_cm_s = f->approachSpeedCmS();
-        }
-        first = false;
-        if (f->ttcS() < out.ttc_s) {
-            out.ttc_s = f->ttcS();
-        }
-    }
+    out.distance_valid = distance_.valid();
+    out.distance_cm = distance_.distanceCm();
+    out.approach_speed_cm_s = distance_.valid() ? distance_.approachSpeedCmS() : 0.0f;
+    out.ttc_s = distance_.ttcS();
 
     // ---------- Motion and fall ----------
     updateMotion(raw, out);
