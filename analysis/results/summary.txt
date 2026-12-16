@@ -1,0 +1,16 @@
+Walking to a wall
+  samples: 251, missing echoes: 10
+  RMS error raw: 29.0 cm, filtered: 5.1 cm
+  errors > 20 cm  raw: 9, filtered: 0
+  samples with a valid distance  raw: 241, filtered: 251
+Fast approach (160 cm/s)
+  RMS error raw: 29.4 cm, filtered: 11.4 cm
+  TTC < 2 s first at t=1.86 s, distance 281 cm
+  TTC < 1 s first at t=2.62 s, distance 161 cm
+  distance < 50 cm first at t=3.37 s  -> TTC warns 0.75 s earlier than distance alone
+Fall detection
+  laid down on purpose: alarm = False
+  dropped: alarm = True, 1.00 s after landing
+  dropped: alarm ends after pick-up = True
+Berkay's test/sensor_samples.csv
+  9 rows processed; filtered distances: 250, 150, 150, 80, 80, 80, 30, -, 220
