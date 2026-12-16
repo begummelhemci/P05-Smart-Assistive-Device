@@ -1,1 +1,4 @@
 .pio
+
+__pycache__/
+analysis/results/*_processed.csv
