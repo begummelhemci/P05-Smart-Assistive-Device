@@ -12,9 +12,8 @@
 constexpr bool MOCK_MODE = true;
 constexpr bool BATTERY_MEASUREMENT_ENABLED = false;
 
-constexpr uint32_t SAMPLE_INTERVAL_MS = 150;
+constexpr uint32_t SAMPLE_INTERVAL_MS = 50;
 constexpr uint32_t ECHO_TIMEOUT_US = 30000;
-constexpr uint32_t SENSOR_GAP_MS = 60;
 
 constexpr float BATTERY_DIVIDER_RATIO = 2.0f;
 constexpr uint8_t BATTERY_SAMPLES = 8;
@@ -104,24 +103,13 @@ SensorData readSensors() {
 
     data.timestamp_ms = millis();
 
-    // First ultrasonic sensor
+    // Ultrasonic sensor
     data.distance_cm = readDistance(
         Pins::TRIG_PIN,
         Pins::ECHO_PIN
     );
 
     data.distance_valid = isfinite(data.distance_cm);
-
-    // Prevent ultrasonic cross-talk
-    delay(SENSOR_GAP_MS);
-
-    // Second ultrasonic sensor
-    data.distance2_cm = readDistance(
-        Pins::TRIG_PIN_2,
-        Pins::ECHO_PIN_2
-    );
-
-    data.distance2_valid = isfinite(data.distance2_cm);
 
     // MPU6050
     sensors_event_t a, g, temp;
@@ -172,20 +160,15 @@ SensorData generateMockData() {
 
     SensorData data{};
 
-    const float distances1[] = {
+    const float distances[] = {
         250, 150, 80, 30, 31, 150, 30
-    };
-
-    const float distances2[] = {
-        300, 180, 100, 45, 46, 180, 45
     };
 
     static uint8_t index = 0;
 
     data.timestamp_ms = millis();
 
-    data.distance_cm = distances1[index];
-    data.distance2_cm = distances2[index];
+    data.distance_cm = distances[index];
 
     index = (index + 1) % 7;
 
@@ -198,7 +181,6 @@ SensorData generateMockData() {
     data.gyro_z = 0.0f;
 
     data.distance_valid = true;
-    data.distance2_valid = true;
     data.motion_valid = true;
 
     data.battery_v = NAN;
@@ -230,9 +212,6 @@ void printJSON(const SensorData& data) {
     Serial.print(",\"distance_cm\":");
     printValue(data.distance_cm);
 
-    Serial.print(",\"distance2_cm\":");
-    printValue(data.distance2_cm);
-
     Serial.print(",\"accel_x\":");
     printValue(data.accel_x);
 
@@ -260,9 +239,6 @@ void printJSON(const SensorData& data) {
     Serial.print(",\"distance_valid\":");
     Serial.print(data.distance_valid ? "true" : "false");
 
-    Serial.print(",\"distance2_valid\":");
-    Serial.print(data.distance2_valid ? "true" : "false");
-
     Serial.print(",\"motion_valid\":");
     Serial.print(data.motion_valid ? "true" : "false");
 
@@ -286,11 +262,7 @@ void setup() {
         pinMode(Pins::TRIG_PIN, OUTPUT);
         pinMode(Pins::ECHO_PIN, INPUT);
 
-        pinMode(Pins::TRIG_PIN_2, OUTPUT);
-        pinMode(Pins::ECHO_PIN_2, INPUT);
-
         digitalWrite(Pins::TRIG_PIN, LOW);
-        digitalWrite(Pins::TRIG_PIN_2, LOW);
 
         analogReadResolution(12);
 
@@ -300,6 +272,11 @@ void setup() {
         );
 
         mpuReady = mpu.begin();
+        if (mpuReady) {
+            Serial.println("MPU6050 DETECTED");
+        } else {
+            Serial.println("MPU6050 NOT DETECTED");
+        }
     }
 }
 
