@@ -59,7 +59,7 @@ SensorData motion(uint32_t t, float axG, float ayG, float azG) {
     return s;
 }
 
-const uint32_t STEP = 150;  // same sample interval as the sensor firmware
+const uint32_t STEP = 50;  // same sample interval as the sensor firmware (SAMPLE_INTERVAL_MS)
 
 int main() {
     // 1. MEDIAN FILTER
@@ -100,20 +100,20 @@ int main() {
     {
         SensorProcessor p;
         p.update(sample(0, 120));
-        p.update(sample(150, 120));
-        ProcessedData out = p.update(sample(300, NaN, false));
+        p.update(sample(50, 120));  // last valid reading at 50 ms
+        ProcessedData out = p.update(sample(100, NaN, false));
         check("Single invalid reading keeps last value",
               out.distance_valid && near(out.distance_cm, 120.0f, 0.01f), out.distance_cm);
 
-        out = p.update(sample(450, NaN, false));
-        out = p.update(sample(600, NaN, false));
+        uint32_t t = 150;
+        for (; t <= 500; t += STEP) out = p.update(sample(t, NaN, false));
         check("Invalid for 450 ms is still held", out.distance_valid);
 
-        out = p.update(sample(750, NaN, false));
+        for (; t <= 650; t += STEP) out = p.update(sample(t, NaN, false));
         check("Invalid for 600 ms becomes invalid",
               !out.distance_valid && std::isnan(out.distance_cm));
 
-        out = p.update(sample(900, 80));
+        out = p.update(sample(t, 80));
         check("First valid reading after timeout", out.distance_valid && near(out.distance_cm, 80.0f, 0.01f));
         check("Speed restarts after timeout", near(out.approach_speed_cm_s, 0.0f, 0.01f),
               out.approach_speed_cm_s);
@@ -122,7 +122,7 @@ int main() {
         SensorProcessor p;
         ProcessedData out = p.update(sample(0, 450));
         check("Reading above 400 cm is rejected", !out.distance_valid);
-        out = p.update(sample(150, 1.0f));
+        out = p.update(sample(STEP, 1.0f));
         check("Reading below 2 cm is rejected", !out.distance_valid);
     }
 
@@ -221,7 +221,7 @@ int main() {
         ProcessedData out{};
         uint32_t t = 0;
         for (; t <= 1500; t += STEP) out = p.update(motion(t, 0, 0, 1));
-        for (int i = 0; i < 3; i++, t += STEP) out = p.update(motion(t, 0, 0, 0.05f));
+        for (uint32_t end = t + 450; t < end; t += STEP) out = p.update(motion(t, 0, 0, 0.05f));
         check("Free fall is seen", out.free_fall);
 
         uint32_t lyingStart = t;
@@ -234,7 +234,7 @@ int main() {
         check("Alarm within 3 s of landing", alarmAt != 0 && alarmAt - lyingStart <= 3000,
               static_cast<float>(alarmAt - lyingStart));
 
-        for (int i = 0; i < 40 && out.fall_detected; i++, t += STEP) {
+        for (uint32_t end = t + 6000; t < end && out.fall_detected; t += STEP) {
             out = p.update(motion(t, 0, 0, 1));
         }
         check("Alarm ends when cane is picked up", !out.fall_detected);
@@ -244,7 +244,7 @@ int main() {
         ProcessedData out{};
         uint32_t t = 0;
         for (; t <= 1500; t += STEP) out = p.update(motion(t, 0, 0, 1));
-        for (int i = 0; i < 3; i++, t += STEP) out = p.update(motion(t, 0, 0, 0.05f));
+        for (uint32_t end = t + 450; t < end; t += STEP) out = p.update(motion(t, 0, 0, 0.05f));
         bool alarmSeen = false;
         for (uint32_t end = t + 16000; t <= end; t += STEP) {
             out = p.update(motion(t, 0, 1, 0));
