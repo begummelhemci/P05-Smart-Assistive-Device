@@ -7,7 +7,7 @@ The data imitates real sensor problems so the filters have something to do:
 Columns follow include/sensor_data.h (plus true_distance_cm, the distance the
 noise was added to, for measuring the filter error). Units follow the Adafruit library
 (m/s^2, rad/s). One sample every 50 ms (the design value, 20 Hz); use --step
-to change it, e.g. --step 150 for the current mock firmware interval.
+to change it, e.g. --step 150 to see the effect of slower sampling.
 This is NOT real sensor data; it is only for developing and testing.
 
 Usage:  python analysis/generate_test_data.py [--step 50]
