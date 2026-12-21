@@ -3,6 +3,10 @@ import 'dart:async';
 import 'package:vibration/vibration.dart';
 import 'package:flutter/material.dart';
 
+import 'battery_monitor.dart';
+import 'battery_warning_presenter.dart';
+import 'shared_prefs_usage_storage.dart';
+
 void main() {
   runApp(const SmartAssistiveApp());
 }
@@ -67,9 +71,20 @@ class _HomeScreenState extends State<HomeScreen> {
   Timer? timer;
   String previousRisk = 'SAFE';
 
+  final BatteryMonitor batteryMonitor = BatteryMonitor(
+    SharedPrefsUsageStorage(),
+  );
+  final BatteryWarningPresenter batteryWarningPresenter =
+      BatteryWarningPresenter();
+  int tripTicks = 0;
+
   @override
   void initState() {
     super.initState();
+
+    batteryMonitor.init().then((_) {
+      if (mounted) setState(() {});
+    });
 
     timer = Timer.periodic(const Duration(seconds: 3), (_) {
       if (!mounted) return;
@@ -95,6 +110,11 @@ class _HomeScreenState extends State<HomeScreen> {
         }
 
         previousRisk = currentRisk;
+
+        if (batteryMonitor.isTripActive) {
+          tripTicks++;
+          if (tripTicks % 10 == 0 && battery > 0) battery--;
+        }
       });
     });
   }
@@ -447,6 +467,117 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Future<void> toggleTrip() async {
+    if (batteryMonitor.isTripActive) {
+      final saved = await batteryMonitor.endTrip(battery, DateTime.now());
+      if (!mounted) return;
+      setState(() {});
+      showMessage(
+        saved
+            ? 'Trip saved.'
+            : 'Trip not saved (shorter than 5 minutes or no battery used).',
+      );
+      return;
+    }
+
+    final result = batteryMonitor.checkBeforeTrip(battery);
+    setState(() {
+      tripTicks = 0;
+      batteryMonitor.startTrip(battery, DateTime.now());
+    });
+    await batteryWarningPresenter.present(
+      context,
+      result,
+      soundEnabled: soundEnabled,
+      vibrationEnabled: vibrationEnabled,
+    );
+  }
+
+  Future<void> loadSampleHistory() async {
+    final now = DateTime.now();
+    final samples = List.generate(5, (i) {
+      final start = now.subtract(Duration(days: 5 - i, hours: 2));
+      return TripRecord(
+        startTime: start,
+        endTime: start.add(Duration(minutes: 35 + i * 5)),
+        startBattery: 100,
+        endBattery: 70 - (i % 3 - 1),
+      );
+    });
+    await batteryMonitor.storage.save([...batteryMonitor.trips, ...samples]);
+    await batteryMonitor.init();
+    if (!mounted) return;
+    setState(() {});
+    showMessage('Sample trip history loaded.');
+  }
+
+  Widget buildBatteryDemoCard() {
+    final average = batteryMonitor.averageUsagePercent;
+    final tripActive = batteryMonitor.isTripActive;
+
+    return panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.battery_std, color: teal, size: 22),
+              SizedBox(width: 9),
+              Text(
+                'Battery Demo',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: navy,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            average == null
+                ? 'Average usage per trip: Not enough trips yet'
+                : 'Average usage per trip: ${average.round()}%',
+            style: const TextStyle(color: muted, fontSize: 13),
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: toggleTrip,
+              icon: Icon(tripActive ? Icons.stop : Icons.play_arrow),
+              label: Text(tripActive ? 'End trip' : 'Start trip'),
+              style: FilledButton.styleFrom(
+                backgroundColor: tripActive ? const Color(0xFFDC4545) : teal,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 15),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton(
+                onPressed: loadSampleHistory,
+                child: const Text('Load sample history'),
+              ),
+              for (final level in [100, 20, 8])
+                OutlinedButton(
+                  onPressed: () => setState(() => battery = level),
+                  child: Text('$level%'),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget buildDashboard() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -496,6 +627,8 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ],
         ),
+        const SizedBox(height: 15),
+        buildBatteryDemoCard(),
         const SizedBox(height: 28),
       ],
     );
