@@ -8,6 +8,7 @@ import 'package:vibration/vibration.dart';
 import 'package:flutter/material.dart';
 
 import 'battery_monitor.dart';
+import 'battery_percent.dart';
 import 'battery_warning_presenter.dart';
 import 'shared_prefs_usage_storage.dart';
 
@@ -166,7 +167,7 @@ class _HomeScreenState extends State<HomeScreen> {
       online = true;
       distance = mm == 65535 ? -1 : (mm / 10).round();
       risk = levels[bytes[1]];
-      battery = bytes[3] <= 100 ? bytes[3] : -1;
+      battery = bytes[3] <= 100 ? bytes[3] : batteryPercentFromMillivolts(mv);
       low = bytes[2] & 2 != 0;
       voltage = mv == 65535 ? '--' : '${(mv / 1000).toStringAsFixed(2)} V';
       motion = bytes[2] & 1 != 0 ? 'FALL DETECTED' :
