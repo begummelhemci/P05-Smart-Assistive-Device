@@ -1,7 +1,15 @@
+import 'package:flutter/foundation.dart';
+import 'dart:typed_data';
+import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'dart:async';
 
 import 'package:vibration/vibration.dart';
 import 'package:flutter/material.dart';
+
+import 'battery_monitor.dart';
+import 'battery_warning_presenter.dart';
+import 'shared_prefs_usage_storage.dart';
 
 void main() {
   runApp(const SmartAssistiveApp());
@@ -53,66 +61,132 @@ class _HomeScreenState extends State<HomeScreen> {
   bool soundEnabled = true;
   bool vibrationEnabled = true;
 
-  int distance = 250;
-  int battery = 86;
+  int distance = -1;
+  int battery = -1;
   int selectedPage = 0;
-  int readingIndex = 0;
 
   String historyFilter = 'ALL';
 
-  final List<int> readings = [250, 220, 180, 150, 90, 70, 120, 180, 230, 280];
 
   final List<AlertRecord> alertHistory = [];
 
   Timer? timer;
   String previousRisk = 'SAFE';
 
+  final BatteryMonitor batteryMonitor = BatteryMonitor(
+    SharedPrefsUsageStorage(),
+  );
+  final BatteryWarningPresenter batteryWarningPresenter =
+      BatteryWarningPresenter();
+
   @override
   void initState() {
     super.initState();
 
-    timer = Timer.periodic(const Duration(seconds: 3), (_) {
-      if (!mounted) return;
+    batteryMonitor.init().then((_) {
+      if (mounted) setState(() {});
+    });
 
-      setState(() {
-        distance = readings[readingIndex];
-        readingIndex = (readingIndex + 1) % readings.length;
+  }
 
-        final currentRisk = risk;
+  BluetoothDevice? device;
+  StreamSubscription<List<int>>? packets;
+  StreamSubscription<BluetoothConnectionState>? link;
+  bool connecting = false;
+  bool online = false;
+  String risk = 'UNRELIABLE';
+  String motion = 'No telemetry';
+  String voltage = '--';
+  bool low = false;
 
-        if (currentRisk != previousRisk && currentRisk != 'SAFE') {
-          alertHistory.insert(
-            0,
-            AlertRecord(
-              distance: distance,
-              risk: currentRisk,
-              time: DateTime.now(),
-            ),
-          );
-          if (vibrationEnabled && currentRisk != 'UNRELIABLE') {
-            Vibration.vibrate(duration: 500);
-          }
+  void disconnect() {
+    timer?.cancel();
+    packets?.cancel();
+    link?.cancel();
+    device?.disconnect();
+    device = null;
+    if (!mounted) return;
+    setState(() {
+      online = connecting = low = false;
+      risk = previousRisk = 'UNRELIABLE';
+      motion = 'No telemetry';
+      voltage = '--';
+      distance = battery = -1;
+    });
+  }
+
+  Future<void> connect() async {
+    setState(() => connecting = true);
+    try {
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        final grants = await [Permission.bluetoothScan, Permission.bluetoothConnect].request();
+        if (!grants.values.every((s) => s.isGranted)) {
+          throw Exception('Bluetooth permissions required');
         }
-
-        previousRisk = currentRisk;
+      }
+      final service = Guid('a3250001-9412-4972-b05a-0b78292e4b19');
+      final id = Guid('a3250002-9412-4972-b05a-0b78292e4b19');
+      await FlutterBluePlus.startScan(withServices: [service], timeout: const Duration(seconds: 8));
+      final results = await FlutterBluePlus.scanResults
+          .firstWhere((r) => r.isNotEmpty).timeout(const Duration(seconds: 9));
+      await FlutterBluePlus.stopScan();
+      if (!mounted) return;
+      final peer = results.first.device;
+      device = peer;
+      await peer.connect(timeout: const Duration(seconds: 10));
+      if (!mounted || device != peer) { await peer.disconnect(); return; }
+      final services = await peer.discoverServices();
+      if (!mounted || device != peer) return;
+      final chr = services.firstWhere((s) => s.uuid == service)
+          .characteristics.firstWhere((c) => c.uuid == id);
+      link = peer.connectionState.listen((state) {
+        if (state == BluetoothConnectionState.disconnected) disconnect();
       });
+      packets = chr.onValueReceived.listen(receive, onError: (_) => disconnect());
+      timer = Timer(const Duration(seconds: 5), disconnect);
+      await chr.setNotifyValue(true);
+    } catch (e) {
+      if (!mounted) return;
+      disconnect();
+      showMessage('BLE connection failed: $e');
+    }
+  }
+
+  void receive(List<int> bytes) {
+    const levels = ['SAFE', 'WARNING', 'DANGER', 'CRITICAL', 'UNRELIABLE'];
+    if (!mounted || bytes.length != 16 || bytes[0] != 1 || bytes[1] >= levels.length) return;
+    final data = ByteData.sublistView(Uint8List.fromList(bytes));
+    int word(int i) => data.getUint16(i, Endian.little);
+    final mm = word(4), tilt = word(6), mv = word(8);
+    if ((mm == 65535) != (bytes[1] == 4) || (mm != 65535 && (mm < 20 || mm > 4000))) return;
+    timer?.cancel();
+    timer = Timer(const Duration(seconds: 2), disconnect);
+    setState(() {
+      connecting = false;
+      online = true;
+      distance = mm == 65535 ? -1 : (mm / 10).round();
+      risk = levels[bytes[1]];
+      battery = bytes[3] <= 100 ? bytes[3] : -1;
+      low = bytes[2] & 2 != 0;
+      voltage = mv == 65535 ? '--' : '${(mv / 1000).toStringAsFixed(2)} V';
+      motion = bytes[2] & 1 != 0 ? 'FALL DETECTED' :
+          tilt == 65535 ? 'Motion unavailable' : 'Tilt ${tilt / 10}°';
+      if (risk != previousRisk && distance >= 0 && risk != 'SAFE') {
+        alertHistory.insert(0, AlertRecord(distance: distance, risk: risk, time: DateTime.now()));
+        if (vibrationEnabled) Vibration.vibrate(duration: 500);
+      }
+      previousRisk = risk;
     });
   }
 
   @override
   void dispose() {
     timer?.cancel();
+    packets?.cancel();
+    link?.cancel();
+    device?.disconnect();
     super.dispose();
   }
-
-  String get risk {
-    if (distance < 0) return 'UNRELIABLE';
-    if (distance < 50) return 'CRITICAL';
-    if (distance < 100) return 'DANGER';
-    if (distance < 200) return 'WARNING';
-    return 'SAFE';
-  }
-
   Color get riskColor {
     if (risk == 'UNRELIABLE') return Colors.grey;
     if (risk == 'CRITICAL') return const Color(0xFF8B0000);
@@ -296,33 +370,6 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget buildDemoBanner() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: const Color(0xFFEAF3F6),
-        borderRadius: BorderRadius.circular(13),
-      ),
-      child: const Row(
-        children: [
-          Icon(Icons.info_outline, color: teal),
-          SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              'DEMO MODE  •  Simulated data is active',
-              style: TextStyle(
-                color: teal,
-                fontSize: 12,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget buildDistanceCard() {
     return panel(
       padding: const EdgeInsets.all(24),
@@ -344,7 +391,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           const SizedBox(height: 28),
           Text(
-            '$distance',
+            distance < 0 ? '--' : '$distance',
             style: const TextStyle(
               fontSize: 62,
               fontWeight: FontWeight.bold,
@@ -386,7 +433,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           const SizedBox(height: 13),
           const Text(
-            'Simulated sensor readings',
+            'Filtered distance',
             style: TextStyle(color: muted, fontSize: 12),
           ),
         ],
@@ -399,7 +446,7 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
+          Row(
             children: [
               Icon(Icons.bluetooth, color: teal, size: 25),
               SizedBox(width: 10),
@@ -414,7 +461,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
               Text(
-                'Offline',
+                online ? 'Online' : 'Offline',
                 style: TextStyle(
                   color: Colors.red,
                   fontSize: 12,
@@ -427,11 +474,9 @@ class _HomeScreenState extends State<HomeScreen> {
           SizedBox(
             width: double.infinity,
             child: FilledButton.icon(
-              onPressed: () {
-                showMessage('Bluetooth integration is not implemented yet.');
-              },
+              onPressed: connecting ? null : online ? disconnect : connect,
               icon: const Icon(Icons.bluetooth_searching),
-              label: const Text('Connect Device'),
+              label: Text(online ? 'Disconnect' : connecting ? 'Connecting...' : 'Connect Device'),
               style: FilledButton.styleFrom(
                 backgroundColor: teal,
                 foregroundColor: Colors.white,
@@ -442,6 +487,84 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
           ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> toggleTrip() async {
+    if (batteryMonitor.isTripActive) {
+      final saved = await batteryMonitor.endTrip(battery, DateTime.now());
+      if (!mounted) return;
+      setState(() {});
+      showMessage(
+        saved
+            ? 'Trip saved.'
+            : 'Trip not saved (shorter than 5 minutes or no battery used).',
+      );
+      return;
+    }
+
+    final result = batteryMonitor.checkBeforeTrip(battery);
+    setState(() {
+      batteryMonitor.startTrip(battery, DateTime.now());
+    });
+    await batteryWarningPresenter.present(
+      context,
+      result,
+      soundEnabled: soundEnabled,
+      vibrationEnabled: vibrationEnabled,
+    );
+  }
+
+  Widget buildBatteryCard() {
+    final average = batteryMonitor.averageUsagePercent;
+    final tripActive = batteryMonitor.isTripActive;
+
+    return panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.battery_std, color: teal, size: 22),
+              SizedBox(width: 9),
+              Text(
+                'Trip battery',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: navy,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            average == null
+                ? 'Average usage per trip: Not enough trips yet'
+                : 'Average usage per trip: ${average.round()}%',
+            style: const TextStyle(color: muted, fontSize: 13),
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: battery < 0 ? null : toggleTrip,
+              icon: Icon(tripActive ? Icons.stop : Icons.play_arrow),
+              label: Text(tripActive ? 'End trip' : 'Start trip'),
+              style: FilledButton.styleFrom(
+                backgroundColor: tripActive ? const Color(0xFFDC4545) : teal,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 15),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+
         ],
       ),
     );
@@ -465,7 +588,8 @@ class _HomeScreenState extends State<HomeScreen> {
           style: TextStyle(color: muted, fontSize: 14),
         ),
         const SizedBox(height: 25),
-        buildDemoBanner(),
+        Text(motion),
+        if (low) const Text('LOW BATTERY'),
         const SizedBox(height: 25),
         sectionHeader('Device Overview'),
         buildConnectionCard(),
@@ -488,14 +612,16 @@ class _HomeScreenState extends State<HomeScreen> {
             Expanded(
               child: metricCard(
                 title: 'Battery',
-                value: '$battery%',
-                description: 'Simulated level',
+                value: voltage,
+                description: 'Device voltage',
                 icon: Icons.battery_charging_full,
                 color: Colors.green,
               ),
             ),
           ],
         ),
+        const SizedBox(height: 15),
+        buildBatteryCard(),
         const SizedBox(height: 28),
       ],
     );
@@ -750,7 +876,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 contentPadding: EdgeInsets.zero,
                 leading: Icon(Icons.info_outline, color: teal),
                 title: Text('Application Version'),
-                subtitle: Text('Version 1.0.0 - Demo'),
+                subtitle: Text('Version 1.0.0'),
               ),
             ],
           ),

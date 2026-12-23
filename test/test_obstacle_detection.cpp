@@ -45,7 +45,7 @@ int main() {
     checkTest("Safe distance", 250, 5, true,
               safe, RiskLevel::SAFE);
 
-    checkTest("Warning distance", 150, 4, true,
+    checkTest("Warning just below 150 cm", 149.9f, 4, true,
               safe, RiskLevel::WARNING);
 
     checkTest("Danger distance", 80, 3, true,
@@ -75,8 +75,17 @@ int main() {
     checkTest("Danger hysteresis", 110, 3, true,
               RiskLevel::DANGER, RiskLevel::DANGER);
 
-    checkTest("Warning hysteresis", 210, 3, true,
+    checkTest("Warning held just below 170 cm", 169.9f, 3, true,
               RiskLevel::WARNING, RiskLevel::WARNING);
+
+    checkTest("Warning held at 150 cm", 150, 3, true,
+              RiskLevel::WARNING, RiskLevel::WARNING);
+
+    checkTest("Danger drops to warning in hysteresis band", 160, 3, true,
+              RiskLevel::DANGER, RiskLevel::WARNING);
+
+    checkTest("Critical drops to warning in hysteresis band", 160, 3, true,
+              RiskLevel::CRITICAL, RiskLevel::WARNING);
 
     // 5. DISTANCE BOUNDARY TESTS
 
@@ -86,7 +95,7 @@ int main() {
     checkTest("Exactly 100 cm", 100, 5, true,
               safe, RiskLevel::WARNING);
 
-    checkTest("Exactly 200 cm", 200, 5, true,
+    checkTest("Exactly 150 cm", 150, 5, true,
               safe, RiskLevel::SAFE);
 
     // 6. TTC BOUNDARY TESTS
@@ -105,7 +114,7 @@ int main() {
     checkTest("Danger released at 120 cm", 120, 5, true,
               RiskLevel::DANGER, RiskLevel::WARNING);
 
-    checkTest("Warning released at 220 cm", 220, 5, true,
+    checkTest("Warning released at 170 cm", 170, 5, true,
               RiskLevel::WARNING, RiskLevel::SAFE);
 
     // 8. ADDITIONAL INVALID DATA TESTS
@@ -122,7 +131,7 @@ int main() {
     checkTest("Infinite distance", infinity, 5, true,
               safe, RiskLevel::UNRELIABLE);
 
-    checkTest("NaN TTC fallback", 150, nanValue, true,
+    checkTest("NaN TTC fallback", 140, nanValue, true,
               safe, RiskLevel::WARNING);
 
     checkTest("Infinite TTC fallback", 250, infinity, true,
@@ -138,9 +147,9 @@ int main() {
               RiskLevel::SAFE, previous);
 
     // Obstacle approaches
-    previous = detectObstacle(150, 5, true, previous);
-    checkTest("Sequence 2 - Warning", 150, 5, true,
-              RiskLevel::SAFE, previous);
+    checkTest("Sequence 2 - Warning", 140, 5, true,
+              previous, RiskLevel::WARNING);
+    previous = detectObstacle(140, 5, true, previous);
 
     previous = detectObstacle(80, 5, true, previous);
     checkTest("Sequence 3 - Danger", 80, 5, true,
@@ -163,9 +172,8 @@ int main() {
     checkTest("Sequence 7 - Warning", 125, 5, true,
               RiskLevel::DANGER, previous);
 
-    previous = detectObstacle(225, 5, true, previous);
-    checkTest("Sequence 8 - Safe", 225, 5, true,
-              RiskLevel::WARNING, previous);
+    checkTest("Sequence 8 - Safe", 170, 5, true,
+              previous, RiskLevel::SAFE);
 
     // FINAL TEST SUMMARY
 

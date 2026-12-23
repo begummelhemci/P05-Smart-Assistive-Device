@@ -4,6 +4,7 @@
 #include <Arduino.h>
 
 namespace Pins {
+    constexpr uint8_t BUZZER = D6, IN1 = D8, IN2 = D9;
 
     // HC-SR04
     constexpr uint8_t TRIG_PIN = D2;

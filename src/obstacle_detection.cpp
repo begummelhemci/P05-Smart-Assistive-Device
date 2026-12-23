@@ -42,11 +42,11 @@ RiskLevel detectObstacle(
         return RiskLevel::DANGER;
     }
 
-    // WARNING: below 200 cm, release above 220 cm
+    // WARNING: enter below 150 cm, release at 170 cm or farther
     const float warningLimit =
         (previousRisk == RiskLevel::WARNING ||
          previousRisk == RiskLevel::DANGER ||
-         previousRisk == RiskLevel::CRITICAL) ? 220.0f : 200.0f;
+         previousRisk == RiskLevel::CRITICAL) ? 170.0f : 150.0f;
 
     if (distanceCm < warningLimit) {
         return RiskLevel::WARNING;

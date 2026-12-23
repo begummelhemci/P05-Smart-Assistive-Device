@@ -174,6 +174,7 @@ void SensorProcessor::updateMotion(const SensorData& raw, ProcessedData& out) {
     out.motion_valid = usable;
     if (!usable) {
         out.tilt_deg = NaN;
+        hasMotion_ = freeFallSeen_ = lyingSeen_ = false;
         out.total_accel_g = NaN;
         out.free_fall = false;
         return;

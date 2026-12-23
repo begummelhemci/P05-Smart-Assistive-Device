@@ -1,29 +1,165 @@
-
+#include "telemetry.h"
+#include "imu.h"
+#include "hardware_config.h"
 #include <Arduino.h>
 #include <Wire.h>
-#include <Adafruit_MPU6050.h>
-#include <Adafruit_Sensor.h>
-#include <math.h>
-
+#include <BLE.h>
 #include "pins.h"
-#include "sensor_data.h"
-
-// Configuration
-constexpr bool MOCK_MODE = true;
-constexpr bool BATTERY_MEASUREMENT_ENABLED = false;
-
-constexpr uint32_t SAMPLE_INTERVAL_MS = 50;
+namespace hw = Hardware;
 constexpr uint32_t ECHO_TIMEOUT_US = 30000;
+constexpr int BATTERY_SAMPLES = 8;
+ProcessingConfig config() {
+    ProcessingConfig c;
+    if (hw::battery) c.batteryLowV = hw::lowV;
+    return c;
+}
+SensorProcessor processor(config());
+RiskLevel risk = RiskLevel::UNRELIABLE;
+BLECharacteristic streamChr;
+bool bleReady = false;
 
-constexpr float BATTERY_DIVIDER_RATIO = 2.0f;
-constexpr uint8_t BATTERY_SAMPLES = 8;
+bool startRadio() {
+    if (!BLE.begin("P05")) return false;
+    auto server = BLE.createServer();
+    if (!server) return false;
+    server.onDisconnect([](BLEServer, const BLEConnInfo&, uint8_t) {
+        BLE.startAdvertising();
+    });
+    BLEUUID id("a3250001-9412-4972-b05a-0b78292e4b19");
+    auto service = server.createService(id);
+    if (!service) return false;
+    streamChr = service.createCharacteristic(
+        BLEUUID("a3250002-9412-4972-b05a-0b78292e4b19"),
+        BLEProperty::Read | BLEProperty::Notify, BLEPermission::ReadOpen);
+    if (!streamChr || !server.start()) return false;
+    auto adv = BLE.getAdvertising();
+    adv.addServiceUUID(id);
+    return !!adv.start();
+}
 
-Adafruit_MPU6050 mpu;
+uint8_t imuAddress = 0;
+bool busStarted = false;
 
-bool mpuReady = false;
-uint32_t lastSample = 0;
+uint8_t probe(uint8_t address) {
+    Wire.beginTransmission(address);
+    return Wire.endTransmission();
+}
 
+void busError(const char* op, uint8_t address, uint8_t code) {
+    Serial.printf("[I2C] %s 0x%02X code=%u (%s) SDA=%d SCL=%d\n",
+        op, address, code, code == 2 ? "NACK" : code == 5 ? "timeout" : "bus error",
+        digitalRead(Pins::MPU_SDA_PIN), digitalRead(Pins::MPU_SCL_PIN));
+}
 
+bool startBus() {
+    Serial.printf("[I2C] SDA=D4/GPIO%u SCL=D5/GPIO%u 100 kHz\n",
+                  Pins::MPU_SDA_PIN, Pins::MPU_SCL_PIN);
+    if (!Wire.begin(Pins::MPU_SDA_PIN, Pins::MPU_SCL_PIN, 100000)) {
+        Serial.println("[I2C] Wire.begin failed; check pin assignment");
+        return false;
+    }
+    Wire.setTimeOut(10);
+    // Scan once. Abort on bus errors to avoid repeated timeouts.
+    unsigned found = 0;
+    for (uint8_t a = 0x08; a <= 0x77; ++a) {
+        uint8_t code = probe(a);
+        if (!code) {
+            Serial.printf("[I2C] ACK 0x%02X\n", a);
+            ++found;
+        } else if (code != 2) {
+            busError("scan aborted at", a, code);
+            break;
+        }
+    }
+    Serial.printf("[I2C] devices found=%u\n", found);
+    return true;
+}
+
+// Read a complete burst, rejecting short transfers and stuck buses.
+bool readRegisters(uint8_t reg, uint8_t* buf, size_t n) {
+    Wire.beginTransmission(imuAddress);
+    Wire.write(reg);
+    uint8_t code = Wire.endTransmission(false);
+    if (code) {
+        busError("register select", imuAddress, code);
+        return false;
+    }
+    size_t received = Wire.requestFrom(imuAddress, n);
+    if (received == n) received = Wire.readBytes(buf, n);
+    if (received == n) return true;
+    Serial.printf("[IMU] 0x%02X reg=0x%02X read %u/%u bytes\n",
+                  imuAddress, reg, unsigned(received), unsigned(n));
+    return false;
+}
+bool configureRegister(uint8_t reg, uint8_t value) {
+    Wire.beginTransmission(imuAddress);
+    Wire.write(reg);
+    Wire.write(value);
+    uint8_t code = Wire.endTransmission();
+    if (code) {
+        Serial.printf("[IMU] write failed reg=0x%02X\n", reg);
+        busError("configure", imuAddress, code);
+        return false;
+    }
+    uint8_t actual;
+    if (!readRegisters(reg, &actual, 1)) return false;
+    if (actual == value) return true;
+    Serial.printf("[IMU] 0x%02X reg=0x%02X expected=0x%02X got=0x%02X\n",
+                  imuAddress, reg, value, actual);
+    return false;
+}
+
+bool findImu() {
+    if (!busStarted) busStarted = startBus();
+    if (!busStarted) return false;
+    uint8_t selected = 0;
+    for (uint8_t a = 0x68; a <= 0x69; ++a) {
+        uint8_t code = probe(a);
+        if (code) {
+            busError("probe", a, code);
+            continue;
+        }
+        imuAddress = a;
+        uint8_t id;
+        if (!readRegisters(0x75, &id, 1)) continue;
+        auto model = Imu::identify(id);
+        const char* name = model == Imu::Model::Mpu6050 ? "MPU6050" :
+                           model == Imu::Model::Mpu6500 ? "MPU6500" : "unsupported";
+        Serial.printf("[IMU] 0x%02X WHO_AM_I=0x%02X %s\n", a, id, name);
+        if (!selected && Imu::configure(model, configureRegister)) {
+            selected = a;
+            Serial.printf("[%s] configured at 0x%02X (+/-2 g, +/-250 deg/s)\n", name, a);
+        }
+    }
+    imuAddress = selected;
+    if (!selected) Serial.println("[IMU] unavailable; check power, GND, SDA/D4, SCL/D5, pull-ups and AD0; retry in 2 s");
+    return selected != 0;
+}
+bool motion(SensorData& d) {
+    static bool ready = false;
+    static uint32_t retry = 0;
+    if (!ready) {
+        if (int32_t(d.timestamp_ms - retry) < 0) return false;
+        retry = d.timestamp_ms + 2000;
+        ready = findImu();
+        return false;
+    }
+    uint8_t b[14];
+    bool complete = readRegisters(0x3b, b, sizeof b);
+    bool zeros = true, ones = true;
+    if (complete) {
+        for (auto x : b) { zeros &= x == 0; ones &= x == 255; }
+        if (zeros || ones) Serial.printf("[IMU] invalid burst: all 0x%02X\n", b[0]);
+    }
+    if (!complete || zeros || ones) {
+        Serial.println("[IMU] motion invalid; retry in 2 s");
+        ready = false;
+        retry = d.timestamp_ms + 2000;
+        return false;
+    }
+    Imu::decode(b, d);
+    return true;
+}
 // Read one HC-SR04 sensor
 float readDistance(uint8_t trigPin, uint8_t echoPin) {
 
@@ -55,7 +191,7 @@ float readDistance(uint8_t trigPin, uint8_t echoPin) {
 // Read battery voltage through voltage divider
 float readBatteryVoltage() {
 
-    if (!BATTERY_MEASUREMENT_ENABLED) {
+    if (!hw::battery) {
         return NAN;
     }
 
@@ -65,130 +201,14 @@ float readBatteryVoltage() {
         totalMilliVolts +=
             analogReadMilliVolts(Pins::BATTERY_PIN);
 
-        delay(2);
+
     }
 
     float adcVoltage =
         (totalMilliVolts / (float)BATTERY_SAMPLES) / 1000.0f;
 
-    return adcVoltage * BATTERY_DIVIDER_RATIO;
-}
-
-
-// Calculate approximate tilt angle
-float calculateTilt(const SensorData& data) {
-
-    if (!data.motion_valid) {
-        return NAN;
-    }
-
-    float horizontal = sqrtf(
-        data.accel_x * data.accel_x +
-        data.accel_y * data.accel_y
-    );
-
-    if (hypotf(horizontal, data.accel_z) < 0.1f) {
-        return NAN;
-    }
-
-    return atan2f(horizontal, data.accel_z)
-           * 180.0f / PI;
-}
-
-
-// Read all physical sensors
-SensorData readSensors() {
-
-    SensorData data{};
-
-    data.timestamp_ms = millis();
-
-    // Ultrasonic sensor
-    data.distance_cm = readDistance(
-        Pins::TRIG_PIN,
-        Pins::ECHO_PIN
-    );
-
-    data.distance_valid = isfinite(data.distance_cm);
-
-    // MPU6050
-    sensors_event_t a, g, temp;
-
-    data.motion_valid = false;
-
-    data.accel_x = NAN;
-    data.accel_y = NAN;
-    data.accel_z = NAN;
-
-    data.gyro_x = NAN;
-    data.gyro_y = NAN;
-    data.gyro_z = NAN;
-
-    if (mpuReady) {
-
-        mpu.getEvent(&a, &g, &temp);
-
-        data.accel_x = a.acceleration.x;
-        data.accel_y = a.acceleration.y;
-        data.accel_z = a.acceleration.z;
-
-        data.gyro_x = g.gyro.x;
-        data.gyro_y = g.gyro.y;
-        data.gyro_z = g.gyro.z;
-
-        data.motion_valid =
-            isfinite(data.accel_x) &&
-            isfinite(data.accel_y) &&
-            isfinite(data.accel_z) &&
-            isfinite(data.gyro_x) &&
-            isfinite(data.gyro_y) &&
-            isfinite(data.gyro_z);
-    }
-
-    data.tilt_deg = calculateTilt(data);
-
-    // Battery
-    data.battery_v = readBatteryVoltage();
-    data.battery_valid = isfinite(data.battery_v);
-
-    return data;
-}
-
-
-// Generate simulated sensor data
-SensorData generateMockData() {
-
-    SensorData data{};
-
-    const float distances[] = {
-        250, 150, 80, 30, 31, 150, 30
-    };
-
-    static uint8_t index = 0;
-
-    data.timestamp_ms = millis();
-
-    data.distance_cm = distances[index];
-
-    index = (index + 1) % 7;
-
-    data.accel_x = 0.02f;
-    data.accel_y = 0.01f;
-    data.accel_z = 9.81f;
-
-    data.gyro_x = 0.10f;
-    data.gyro_y = -0.20f;
-    data.gyro_z = 0.0f;
-
-    data.distance_valid = true;
-    data.motion_valid = true;
-
-    data.battery_v = NAN;
-    data.battery_valid = false;
-
-    data.tilt_deg = calculateTilt(data);
-
-    return data;
+    float v = adcVoltage * hw::divider;
+    return v > 0 && v <= hw::maxV && adcVoltage < 3.1f ? v : NAN;
 }
 
 
@@ -204,7 +224,7 @@ void printValue(float value) {
 
 
 // JSON output for team integration
-void printJSON(const SensorData& data) {
+void printJSON(const SensorData& data, const ProcessedData& p) {
 
     Serial.print("{\"timestamp_ms\":");
     Serial.print(data.timestamp_ms);
@@ -245,56 +265,68 @@ void printJSON(const SensorData& data) {
     Serial.print(",\"battery_valid\":");
     Serial.print(data.battery_valid ? "true" : "false");
 
-    Serial.print(",\"mock\":");
-    Serial.print(MOCK_MODE ? "true" : "false");
+    Serial.print(",\"mock\":false,\"filtered_cm\":");
+    printValue(p.distance_cm);
+    Serial.print(",\"fall_detected\":");
+    Serial.print(p.fall_detected ? "true" : "false");
+    Serial.print(",\"battery_low\":");
+    Serial.print(p.battery_low ? "true" : "false");
 
-    Serial.println("}");
+    Serial.printf(",\"risk\":%d}\n", int(risk));
 }
 
 
-// Initialization
 void setup() {
-
     Serial.begin(115200);
-
-    if (!MOCK_MODE) {
-
+    if (hw::sonar) {
         pinMode(Pins::TRIG_PIN, OUTPUT);
-        pinMode(Pins::ECHO_PIN, INPUT);
-
         digitalWrite(Pins::TRIG_PIN, LOW);
-
-        analogReadResolution(12);
-
-        Wire.begin(
-            Pins::MPU_SDA_PIN,
-            Pins::MPU_SCL_PIN
-        );
-
-        mpuReady = mpu.begin();
-        if (mpuReady) {
-            Serial.println("MPU6050 DETECTED");
-        } else {
-            Serial.println("MPU6050 NOT DETECTED");
-        }
+        pinMode(Pins::ECHO_PIN, INPUT);
     }
+    if (hw::battery) analogReadResolution(12);
+    if (hw::buzzer) {
+        pinMode(Pins::BUZZER, OUTPUT);
+        digitalWrite(Pins::BUZZER, LOW);
+    }
+    if (hw::motor) {
+        pinMode(Pins::IN2, OUTPUT);
+        digitalWrite(Pins::IN2, LOW);
+        pinMode(Pins::IN1, OUTPUT);
+        digitalWrite(Pins::IN1, LOW);
+    }
+    bleReady = startRadio();
+    if (!bleReady) Serial.println("BLE unavailable");
+    if (hw::imu) busStarted = startBus();
 }
 
-
-// Main loop
 void loop() {
-
+    static uint32_t last = 0, ping = 0;
     uint32_t now = millis();
-
-    if (now - lastSample < SAMPLE_INTERVAL_MS) {
-        return;
+    if (now - last < 50) { delay(1); return; }
+    last = now;
+    SensorData d{};
+    d.timestamp_ms = now;
+    d.accel_x = d.accel_y = d.accel_z = NAN;
+    d.gyro_x = d.gyro_y = d.gyro_z = NAN;
+    d.motion_valid = hw::imu && motion(d);
+    d.distance_cm = NAN;
+    if (hw::sonar && millis() - ping >= 100) {
+        ping = millis();
+        d.distance_cm = readDistance(Pins::TRIG_PIN, Pins::ECHO_PIN);
     }
-
-    lastSample = now;
-
-    SensorData data = MOCK_MODE
-        ? generateMockData()
-        : readSensors();
-
-    printJSON(data);
+    d.distance_valid = isfinite(d.distance_cm);
+    d.battery_v = readBatteryVoltage();
+    d.battery_valid = isfinite(d.battery_v);
+    auto p = processor.update(d);
+    risk = detectObstacle(p.distance_cm, p.ttc_s, p.distance_valid, risk);
+    auto output = alerts(risk, p.fall_detected, p.battery_low, now);
+    if (hw::buzzer) digitalWrite(Pins::BUZZER, output.soundAlert);
+    if (hw::motor) digitalWrite(Pins::IN1, output.vibrationAlert);
+    if (bleReady) {
+        Frame frame = encodeFrame(p, risk);
+        streamChr.setValue(reinterpret_cast<uint8_t*>(&frame), sizeof frame);
+        if (streamChr.getSubscribedCount()) streamChr.notify();
+    }
+    d.tilt_deg = p.tilt_deg;
+    printJSON(d, p);
 }
