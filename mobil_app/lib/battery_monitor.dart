@@ -88,7 +88,9 @@ class BatteryMonitor {
 
   bool get isTripActive => _tripStartTime != null;
 
+  /// Does nothing when the battery level is unknown (negative).
   void startTrip(int batteryPercent, DateTime now) {
+    if (batteryPercent < 0) return;
     _tripStartTime = now;
     _tripStartBattery = batteryPercent;
   }
@@ -97,7 +99,10 @@ class BatteryMonitor {
   ///
   /// A trip is saved only if it lasted at least [kMinTripDuration] and used
   /// some battery (trips where the device was charged are ignored).
+  /// If the battery level is unknown (negative), the trip stays active so it
+  /// can be ended once a reading is available.
   Future<bool> endTrip(int batteryPercent, DateTime now) async {
+    if (batteryPercent < 0) return false;
     final startTime = _tripStartTime;
     final startBattery = _tripStartBattery;
     _tripStartTime = null;
@@ -131,11 +136,20 @@ class BatteryMonitor {
     return total / recent.length;
   }
 
-  BatteryCheckResult checkBeforeTrip(int currentBattery) {
+  /// An unknown (negative) battery level gives no warning. Set [estimated] when
+  /// the percent was calculated from voltage, so the message says "about".
+  BatteryCheckResult checkBeforeTrip(
+    int currentBattery, {
+    bool estimated = false,
+  }) {
+    if (currentBattery < 0) {
+      return const BatteryCheckResult(BatteryWarningLevel.none, '');
+    }
+    final shown = estimated ? 'about $currentBattery%' : '$currentBattery%';
     if (currentBattery <= kCriticalBatteryPercent) {
       return BatteryCheckResult(
         BatteryWarningLevel.critical,
-        'Your battery is critically low at $currentBattery%. '
+        'Your battery is critically low at $shown. '
         'Please charge your device before your trip.',
       );
     }
@@ -143,7 +157,7 @@ class BatteryMonitor {
     if (average != null && currentBattery < average) {
       return BatteryCheckResult(
         BatteryWarningLevel.low,
-        'Your battery is $currentBattery%, but you usually use about '
+        'Your battery is $shown, but you usually use about '
         '${average.round()}% per trip. '
         'Please take your charger or plan a shorter trip.',
       );

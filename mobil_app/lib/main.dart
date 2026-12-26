@@ -105,7 +105,8 @@ class _HomeScreenState extends State<HomeScreen> {
     timer?.cancel();
     packets?.cancel();
     link?.cancel();
-    device?.disconnect();
+    // Fails when Bluetooth is off; the link is already gone in that case.
+    device?.disconnect().catchError((_) {});
     device = null;
     if (!mounted) return;
     setState(() {
@@ -468,7 +469,7 @@ class _HomeScreenState extends State<HomeScreen> {
               Text(
                 online ? 'Online' : 'Offline',
                 style: TextStyle(
-                  color: Colors.red,
+                  color: online ? const Color(0xFF239B75) : Colors.red,
                   fontSize: 12,
                   fontWeight: FontWeight.bold,
                 ),
@@ -498,6 +499,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> toggleTrip() async {
+    if (battery < 0) return;
     if (batteryMonitor.isTripActive) {
       final saved = await batteryMonitor.endTrip(battery, DateTime.now());
       if (!mounted) return;
@@ -510,7 +512,10 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
 
-    final result = batteryMonitor.checkBeforeTrip(battery);
+    final result = batteryMonitor.checkBeforeTrip(
+      battery,
+      estimated: batteryEstimated,
+    );
     setState(() {
       batteryMonitor.startTrip(battery, DateTime.now());
     });
@@ -617,7 +622,7 @@ class _HomeScreenState extends State<HomeScreen> {
             Expanded(
               child: metricCard(
                 title: 'Battery',
-                value: battery < 0 ? '--' : '${batteryEstimated ? '≈' : ''}$battery%',
+                value: batteryLabel(battery, estimated: batteryEstimated),
                 description: voltage == '--' ? 'Voltage unavailable' : voltage,
                 icon: Icons.battery_charging_full,
                 color: Colors.green,
