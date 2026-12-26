@@ -98,7 +98,9 @@ class _HomeScreenState extends State<HomeScreen> {
     });
 
     if (widget.useSimulatedBattery) {
-      startSimulatedBattery();
+      simulatedBatteryStorage.load().then((value) {
+        if (mounted) setState(() => simulatedBattery = value);
+      });
     }
   }
 
@@ -117,24 +119,40 @@ class _HomeScreenState extends State<HomeScreen> {
   final SimulatedBatteryStorage simulatedBatteryStorage =
       SimulatedBatteryStorage();
   Timer? simulatedBatteryTimer;
-  int simulatedBattery = -1;
+  SimulatedBattery? simulatedBattery;
 
-  Future<void> startSimulatedBattery() async {
-    final start = await simulatedBatteryStorage.loadPercent();
-    if (!mounted) return;
-    setState(() => simulatedBattery = start);
-    simulatedBatteryTimer = Timer.periodic(kSimulatedBatteryDropInterval, (t) {
-      final percent = simulatedBatteryPercent(start, t.tick);
-      if (percent == simulatedBattery) return;
-      setState(() => simulatedBattery = percent);
-      simulatedBatteryStorage.save(percent, DateTime.now());
+  int get shownBattery =>
+      widget.useSimulatedBattery ? simulatedBattery?.percent ?? -1 : battery;
+
+  void startSimulatedBattery() {
+    var ticks = 0;
+    simulatedBatteryTimer?.cancel();
+    simulatedBatteryTimer = Timer.periodic(kSimulatedBatteryTick, (t) {
+      final time = kSimulatedBatteryTick * (t.tick - ticks);
+      ticks = t.tick;
+      final value = simulatedBattery;
+      if (value == null) return;
+      if (value.addConnectedTime(time)) {
+        setState(() {});
+        simulatedBatteryStorage.save(value, lastDrop: DateTime.now());
+      } else if (value.connectedTime.inSeconds %
+              kSimulatedBatterySaveInterval.inSeconds ==
+          0) {
+        simulatedBatteryStorage.save(value);
+      }
     });
   }
 
-  int get shownBattery =>
-      widget.useSimulatedBattery ? simulatedBattery : battery;
+  void stopSimulatedBattery() {
+    if (simulatedBatteryTimer == null) return;
+    simulatedBatteryTimer?.cancel();
+    simulatedBatteryTimer = null;
+    final value = simulatedBattery;
+    if (value != null) simulatedBatteryStorage.save(value);
+  }
 
   void disconnect() {
+    stopSimulatedBattery();
     batterySmoother.reset();
     timer?.cancel();
     packets?.cancel();
@@ -199,6 +217,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if ((mm == 65535) != (bytes[1] == 4) || (mm != 65535 && (mm < 20 || mm > 4000))) return;
     timer?.cancel();
     timer = Timer(const Duration(seconds: 2), disconnect);
+    if (widget.useSimulatedBattery && !online) startSimulatedBattery();
     setState(() {
       connecting = false;
       online = true;
@@ -223,7 +242,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
-    simulatedBatteryTimer?.cancel();
+    stopSimulatedBattery();
     timer?.cancel();
     packets?.cancel();
     link?.cancel();

@@ -20,13 +20,27 @@ List<int> frame() {
 }
 
 void main() {
-  test('the percent drops 1 per interval and never goes below 0', () {
-    expect(kSimulatedBatteryStartPercent, 95);
+  test('starts at 25% and drops 1 per 5 minutes of connected time', () {
+    expect(kSimulatedBatteryStartPercent, 25);
     expect(kSimulatedBatteryDropInterval, const Duration(minutes: 5));
-    expect(simulatedBatteryPercent(95, 0), 95);
-    expect(simulatedBatteryPercent(95, 2), 93);
-    expect(simulatedBatteryPercent(3, 3), 0);
-    expect(simulatedBatteryPercent(3, 50), 0);
+    final battery = SimulatedBattery();
+    expect(battery.percent, 25);
+    expect(
+      battery.addConnectedTime(const Duration(minutes: 4, seconds: 59)),
+      isFalse,
+    );
+    expect(battery.percent, 25);
+    expect(battery.addConnectedTime(const Duration(seconds: 1)), isTrue);
+    expect(battery.percent, 24);
+    battery.addConnectedTime(const Duration(minutes: 12));
+    expect(battery.percent, 22);
+    expect(battery.connectedTime, const Duration(minutes: 2));
+  });
+
+  test('never goes below 0', () {
+    final battery = SimulatedBattery(percent: 1);
+    battery.addConnectedTime(const Duration(hours: 1));
+    expect(battery.percent, 0);
   });
 
   Future<dynamic> openApp(WidgetTester tester, {
@@ -47,6 +61,18 @@ void main() {
     return state;
   }
 
+  // Sends one packet per second, so the app stays connected.
+  Future<void> stayConnected(
+    WidgetTester tester,
+    dynamic state,
+    Duration time,
+  ) async {
+    for (var i = 0; i < time.inSeconds; i++) {
+      state.receive(frame());
+      await tester.pump(const Duration(seconds: 1));
+    }
+  }
+
   Future<void> tapTripButton(WidgetTester tester, String label) async {
     await tester.ensureVisible(find.text(label));
     await tester.pump();
@@ -54,45 +80,65 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
   }
 
-  testWidgets('the app starts at 95% and ignores the device battery', (
+  testWidgets('the app starts at 25% and ignores the device battery', (
     tester,
   ) async {
     final state = await openApp(tester);
-    expect(find.text('95%'), findsOneWidget);
+    expect(find.text('25%'), findsOneWidget);
     expect(find.text('Average usage: 30% per trip'), findsOneWidget);
 
     state.receive(frame());
     await tester.pump();
-    expect(find.text('95%'), findsOneWidget);
+    expect(find.text('25%'), findsOneWidget);
     expect(find.textContaining('3.80'), findsNothing);
     expect(find.text('Voltage unavailable'), findsNothing);
     expect(find.text('250'), findsOneWidget);
     expect(find.text('Tilt 12.3°'), findsOneWidget);
     expect(find.textContaining('LOW BATTERY'), findsNothing);
-
     state.disconnect();
-    await tester.pump(kSimulatedBatteryDropInterval);
-    expect(find.text('94%'), findsOneWidget);
-    await tester.pump(kSimulatedBatteryDropInterval);
-    expect(find.text('93%'), findsOneWidget);
+    await tester.pump();
   });
 
-  testWidgets('the value is saved and continues after a restart', (
+  testWidgets('no drop while disconnected', (tester) async {
+    final state = await openApp(tester);
+    await tester.pump(const Duration(hours: 2));
+    expect(find.text('25%'), findsOneWidget);
+
+    await stayConnected(tester, state, const Duration(minutes: 1));
+    state.disconnect();
+    await tester.pump(const Duration(hours: 2));
+    expect(find.text('25%'), findsOneWidget);
+    expect(state.simulatedBattery.connectedTime, const Duration(minutes: 1));
+  });
+
+  testWidgets('connected time adds up across disconnects', (tester) async {
+    final state = await openApp(tester);
+    await stayConnected(tester, state, const Duration(minutes: 3));
+    state.disconnect();
+    await tester.pump(const Duration(hours: 1));
+
+    await stayConnected(tester, state, const Duration(seconds: 119));
+    expect(find.text('25%'), findsOneWidget);
+    await stayConnected(tester, state, const Duration(seconds: 1));
+    expect(find.text('24%'), findsOneWidget);
+    state.disconnect();
+    await tester.pump();
+  });
+
+  testWidgets('percent and connected time continue after a restart', (
     tester,
   ) async {
-    await openApp(tester);
-    await tester.pump(const Duration(minutes: 4, seconds: 59));
-    expect(find.text('95%'), findsOneWidget);
-    await tester.pump(const Duration(seconds: 1));
-    await tester.pump(kSimulatedBatteryDropInterval);
-    expect(find.text('93%'), findsOneWidget);
+    dynamic state = await openApp(tester);
+    await stayConnected(tester, state, const Duration(minutes: 7));
+    expect(find.text('24%'), findsOneWidget);
 
-    // Close the app for a while, then read the saved values again.
+    // Close the app while connected, then read the saved values again.
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(hours: 3));
     final prefs = await SharedPreferences.getInstance();
     await prefs.reload();
-    expect(prefs.getInt(SimulatedBatteryStorage.percentKey), 93);
+    expect(prefs.getInt(SimulatedBatteryStorage.percentKey), 24);
+    expect(prefs.getInt(SimulatedBatteryStorage.connectedMsKey), 120000);
     expect(
       DateTime.tryParse(prefs.getString(SimulatedBatteryStorage.lastDropKey)!),
       isNotNull,
@@ -100,23 +146,31 @@ void main() {
 
     await tester.pumpWidget(const SmartAssistiveApp());
     await tester.pump();
-    expect(find.text('93%'), findsOneWidget);
-    await tester.pump(kSimulatedBatteryDropInterval);
-    expect(find.text('92%'), findsOneWidget);
+    state = tester.state(find.byType(HomeScreen));
+    expect(find.text('24%'), findsOneWidget);
+    await stayConnected(tester, state, const Duration(seconds: 179));
+    expect(find.text('24%'), findsOneWidget);
+    await stayConnected(tester, state, const Duration(seconds: 1));
+    expect(find.text('23%'), findsOneWidget);
+    state.disconnect();
+    await tester.pump();
   });
 
-  testWidgets('a saved value is used and stops at 0', (tester) async {
-    await openApp(tester, saved: {SimulatedBatteryStorage.percentKey: 1});
-    expect(find.text('1%'), findsOneWidget);
-    await tester.pump(kSimulatedBatteryDropInterval * 3);
-    expect(find.text('0%'), findsOneWidget);
+  testWidgets('connected time is saved while connected', (tester) async {
+    final state = await openApp(tester);
+    await stayConnected(tester, state, const Duration(seconds: 25));
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    expect(prefs.getInt(SimulatedBatteryStorage.connectedMsKey), 20000);
+    state.disconnect();
+    await tester.pump();
   });
 
   testWidgets('kUseSimulatedBattery = false uses the real device value', (
     tester,
   ) async {
     final state = await openApp(tester, simulated: false);
-    expect(find.text('95%'), findsNothing);
+    expect(find.text('25%'), findsNothing);
     expect(find.text('Voltage unavailable'), findsOneWidget);
 
     state.receive(frame());
@@ -138,22 +192,22 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('a first trip below 30% shows the low warning', (tester) async {
+  testWidgets('the first trip at 25% shows the low warning', (tester) async {
     await openApp(tester);
-    await tester.pump(kSimulatedBatteryDropInterval * 65);
-    await tapTripButton(tester, 'Start trip');
-    expect(find.byType(AlertDialog), findsNothing); // 30% is not below 30%
-    await tapTripButton(tester, 'End trip');
-
-    await tester.pump(kSimulatedBatteryDropInterval);
     await tapTripButton(tester, 'Start trip');
     expect(find.text('Low Battery'), findsOneWidget);
-    expect(find.textContaining('Your battery is 29%'), findsOneWidget);
+    expect(find.textContaining('Your battery is 25%'), findsOneWidget);
+  });
+
+  testWidgets('a trip at 30% shows no warning', (tester) async {
+    await openApp(tester, saved: {SimulatedBatteryStorage.percentKey: 30});
+    await tapTripButton(tester, 'Start trip');
+    expect(find.text('End trip'), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
   });
 
   testWidgets('a trip at 10% shows the critical warning', (tester) async {
-    await openApp(tester);
-    await tester.pump(kSimulatedBatteryDropInterval * 85);
+    await openApp(tester, saved: {SimulatedBatteryStorage.percentKey: 10});
     await tapTripButton(tester, 'Start trip');
     expect(find.text('Critical Battery'), findsOneWidget);
   });
@@ -161,14 +215,16 @@ void main() {
   testWidgets('trips are saved with the shown battery value', (tester) async {
     final state = await openApp(tester);
     await tapTripButton(tester, 'Start trip');
-    await tester.pump(kSimulatedBatteryDropInterval * 2);
+    await stayConnected(tester, state, kSimulatedBatteryDropInterval);
     // The trip clock is real time, so end the trip with an explicit time.
     await state.batteryMonitor.endTrip(
       state.shownBattery,
       DateTime.now().add(const Duration(minutes: 10)),
     );
     final saved = await SharedPrefsUsageStorage().load();
-    expect(saved.single.startBattery, 95);
-    expect(saved.single.endBattery, 93);
+    expect(saved.single.startBattery, 25);
+    expect(saved.single.endBattery, 24);
+    state.disconnect();
+    await tester.pump();
   });
 }
