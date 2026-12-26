@@ -22,7 +22,7 @@ void main() {
   // The state class is private, but its methods can be called dynamically.
   Future<dynamic> openApp(WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({});
-    await tester.pumpWidget(const SmartAssistiveApp());
+    await tester.pumpWidget(const SmartAssistiveApp(useSimulatedBattery: false));
     await tester.pump();
     final dynamic state = tester.state(find.byType(HomeScreen));
     state.vibrationEnabled = false; // no vibration plugin in tests

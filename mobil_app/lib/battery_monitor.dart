@@ -9,8 +9,11 @@ const Duration kMinTripDuration = Duration(minutes: 5);
 /// Only the most recent trips up to this count are averaged.
 const int kMaxTripsForAverage = 10;
 
-/// At least this many recorded trips are needed before an average is given.
+/// Until this many trips are recorded, [kDefaultTripUsagePercent] is used.
 const int kMinTripsForAverage = 3;
+
+/// Assumed battery usage per trip while there are too few recorded trips.
+const int kDefaultTripUsagePercent = 30;
 
 /// At or below this battery percent the warning is always critical.
 const int kCriticalBatteryPercent = 10;
@@ -125,9 +128,12 @@ class BatteryMonitor {
   }
 
   /// Average battery used per trip over the last [kMaxTripsForAverage] trips,
-  /// or null if fewer than [kMinTripsForAverage] trips are recorded.
-  double? get averageUsagePercent {
-    if (_trips.length < kMinTripsForAverage) return null;
+  /// or [kDefaultTripUsagePercent] if fewer than [kMinTripsForAverage] trips are
+  /// recorded.
+  double get averageUsagePercent {
+    if (_trips.length < kMinTripsForAverage) {
+      return kDefaultTripUsagePercent.toDouble();
+    }
     final start = _trips.length > kMaxTripsForAverage
         ? _trips.length - kMaxTripsForAverage
         : 0;
@@ -154,7 +160,7 @@ class BatteryMonitor {
       );
     }
     final average = averageUsagePercent;
-    if (average != null && currentBattery < average) {
+    if (currentBattery < average) {
       return BatteryCheckResult(
         BatteryWarningLevel.low,
         'Your battery is $shown, but you usually use about '
