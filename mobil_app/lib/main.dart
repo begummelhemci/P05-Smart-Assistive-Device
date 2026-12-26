@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 
 import 'battery_monitor.dart';
 import 'battery_percent.dart';
+import 'battery_smoother.dart';
 import 'battery_warning_presenter.dart';
 import 'shared_prefs_usage_storage.dart';
 
@@ -99,9 +100,12 @@ class _HomeScreenState extends State<HomeScreen> {
   String motion = 'No telemetry';
   String voltage = '--';
   bool batteryEstimated = false;
+  final BatterySmoother batterySmoother = BatterySmoother();
+  final Stopwatch clock = Stopwatch()..start();
   bool low = false;
 
   void disconnect() {
+    batterySmoother.reset();
     timer?.cancel();
     packets?.cancel();
     link?.cancel();
@@ -171,10 +175,13 @@ class _HomeScreenState extends State<HomeScreen> {
       distance = mm == 65535 ? -1 : (mm / 10).round();
       risk = levels[bytes[1]];
       final reading = readBattery(data);
-      battery = reading.percent;
-      batteryEstimated = reading.estimated;
+      batterySmoother.add(word(8), clock.elapsed);
+      final mv = batterySmoother.millivolts;
+      // 255 means the firmware sends no percent, so estimate it from voltage.
+      battery = bytes[3] == 255 ? batterySmoother.percent : reading.percent;
+      batteryEstimated = bytes[3] == 255 && battery >= 0;
       low = reading.low;
-      voltage = reading.voltage;
+      voltage = mv == null ? '--' : '${(mv / 1000).toStringAsFixed(2)} V';
       motion = bytes[2] & 1 != 0 ? 'FALL DETECTED' :
           tilt == 65535 ? 'Motion unavailable' : 'Tilt ${tilt / 10}°';
       if (risk != previousRisk && distance >= 0 && risk != 'SAFE') {

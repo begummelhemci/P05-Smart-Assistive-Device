@@ -6,7 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:smart_assisitive_device/main.dart';
 
 // Valid BLE v1 frame: DANGER, low battery, 85 cm, tilt 12.3°, 3726 mV.
-List<int> frame() {
+List<int> frame({int mv = 3726}) {
   final data = ByteData(16)
     ..setUint8(0, 1)
     ..setUint8(1, 2)
@@ -14,7 +14,7 @@ List<int> frame() {
     ..setUint8(3, 255)
     ..setUint16(4, 850, Endian.little)
     ..setUint16(6, 123, Endian.little)
-    ..setUint16(8, 3726, Endian.little);
+    ..setUint16(8, mv, Endian.little);
   return data.buffer.asUint8List();
 }
 
@@ -74,6 +74,27 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pump();
     expectCleared(tester);
+  });
+
+  testWidgets('battery is smoothed and restarts after a disconnect', (
+    tester,
+  ) async {
+    final state = await openApp(tester);
+    for (var i = 0; i < 20; i++) {
+      state.receive(frame(mv: 3800));
+    }
+    state.receive(frame(mv: 3500));
+    state.receive(frame(mv: 65535));
+    await tester.pump();
+    expect(find.text('~40% (est.)'), findsOneWidget);
+    expect(find.text('3.80 V'), findsOneWidget);
+
+    state.disconnect();
+    state.receive(frame(mv: 4200));
+    await tester.pump();
+    expect(find.text('~100% (est.)'), findsOneWidget);
+    state.disconnect();
+    await tester.pump();
   });
 
   testWidgets('invalid packets do not keep old data alive', (tester) async {
