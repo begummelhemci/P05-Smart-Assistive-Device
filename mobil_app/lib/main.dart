@@ -8,8 +8,11 @@ import 'package:vibration/vibration.dart';
 import 'package:flutter/material.dart';
 
 import 'battery_monitor.dart';
+import 'battery_percent.dart';
+import 'battery_smoother.dart';
 import 'battery_warning_presenter.dart';
 import 'shared_prefs_usage_storage.dart';
+import 'simulated_battery.dart';
 
 void main() {
   runApp(const SmartAssistiveApp());
@@ -21,7 +24,12 @@ const background = Color(0xFFF4F7FA);
 const muted = Color(0xFF718096);
 
 class SmartAssistiveApp extends StatelessWidget {
-  const SmartAssistiveApp({super.key});
+  const SmartAssistiveApp({
+    super.key,
+    this.useSimulatedBattery = kUseSimulatedBattery,
+  });
+
+  final bool useSimulatedBattery;
 
   @override
   Widget build(BuildContext context) {
@@ -37,7 +45,7 @@ class SmartAssistiveApp extends StatelessWidget {
         ),
         fontFamily: 'Arial',
       ),
-      home: const HomeScreen(),
+      home: HomeScreen(useSimulatedBattery: useSimulatedBattery),
     );
   }
 }
@@ -51,7 +59,9 @@ class AlertRecord {
 }
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  const HomeScreen({super.key, this.useSimulatedBattery = kUseSimulatedBattery});
+
+  final bool useSimulatedBattery;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -87,6 +97,11 @@ class _HomeScreenState extends State<HomeScreen> {
       if (mounted) setState(() {});
     });
 
+    if (widget.useSimulatedBattery) {
+      simulatedBatteryStorage.load().then((value) {
+        if (mounted) setState(() => simulatedBattery = value);
+      });
+    }
   }
 
   BluetoothDevice? device;
@@ -97,20 +112,61 @@ class _HomeScreenState extends State<HomeScreen> {
   String risk = 'UNRELIABLE';
   String motion = 'No telemetry';
   String voltage = '--';
-  bool low = false;
+  bool batteryEstimated = false;
+  final BatterySmoother batterySmoother = BatterySmoother();
+  final Stopwatch clock = Stopwatch()..start();
+
+  final SimulatedBatteryStorage simulatedBatteryStorage =
+      SimulatedBatteryStorage();
+  Timer? simulatedBatteryTimer;
+  SimulatedBattery? simulatedBattery;
+
+  int get shownBattery =>
+      widget.useSimulatedBattery ? simulatedBattery?.percent ?? -1 : battery;
+
+  void startSimulatedBattery() {
+    var ticks = 0;
+    simulatedBatteryTimer?.cancel();
+    simulatedBatteryTimer = Timer.periodic(kSimulatedBatteryTick, (t) {
+      final time = kSimulatedBatteryTick * (t.tick - ticks);
+      ticks = t.tick;
+      final value = simulatedBattery;
+      if (value == null) return;
+      if (value.addConnectedTime(time)) {
+        setState(() {});
+        simulatedBatteryStorage.save(value, lastDrop: DateTime.now());
+      } else if (value.connectedTime.inSeconds %
+              kSimulatedBatterySaveInterval.inSeconds ==
+          0) {
+        simulatedBatteryStorage.save(value);
+      }
+    });
+  }
+
+  void stopSimulatedBattery() {
+    if (simulatedBatteryTimer == null) return;
+    simulatedBatteryTimer?.cancel();
+    simulatedBatteryTimer = null;
+    final value = simulatedBattery;
+    if (value != null) simulatedBatteryStorage.save(value);
+  }
 
   void disconnect() {
+    stopSimulatedBattery();
+    batterySmoother.reset();
     timer?.cancel();
     packets?.cancel();
     link?.cancel();
-    device?.disconnect();
+    // Fails when Bluetooth is off; the link is already gone in that case.
+    device?.disconnect().catchError((_) {});
     device = null;
     if (!mounted) return;
     setState(() {
-      online = connecting = low = false;
+      online = connecting = false;
       risk = previousRisk = 'UNRELIABLE';
       motion = 'No telemetry';
       voltage = '--';
+      batteryEstimated = false;
       distance = battery = -1;
     });
   }
@@ -157,18 +213,23 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!mounted || bytes.length != 16 || bytes[0] != 1 || bytes[1] >= levels.length) return;
     final data = ByteData.sublistView(Uint8List.fromList(bytes));
     int word(int i) => data.getUint16(i, Endian.little);
-    final mm = word(4), tilt = word(6), mv = word(8);
+    final mm = word(4), tilt = word(6);
     if ((mm == 65535) != (bytes[1] == 4) || (mm != 65535 && (mm < 20 || mm > 4000))) return;
     timer?.cancel();
     timer = Timer(const Duration(seconds: 2), disconnect);
+    if (widget.useSimulatedBattery && !online) startSimulatedBattery();
     setState(() {
       connecting = false;
       online = true;
       distance = mm == 65535 ? -1 : (mm / 10).round();
       risk = levels[bytes[1]];
-      battery = bytes[3] <= 100 ? bytes[3] : -1;
-      low = bytes[2] & 2 != 0;
-      voltage = mv == 65535 ? '--' : '${(mv / 1000).toStringAsFixed(2)} V';
+      final reading = readBattery(data);
+      batterySmoother.add(word(8), clock.elapsed);
+      final mv = batterySmoother.millivolts;
+      // 255 means the firmware sends no percent, so estimate it from voltage.
+      battery = bytes[3] == 255 ? batterySmoother.percent : reading.percent;
+      batteryEstimated = bytes[3] == 255 && battery >= 0;
+      voltage = mv == null ? '--' : '${(mv / 1000).toStringAsFixed(2)} V';
       motion = bytes[2] & 1 != 0 ? 'FALL DETECTED' :
           tilt == 65535 ? 'Motion unavailable' : 'Tilt ${tilt / 10}°';
       if (risk != previousRisk && distance >= 0 && risk != 'SAFE') {
@@ -181,6 +242,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    stopSimulatedBattery();
     timer?.cancel();
     packets?.cancel();
     link?.cancel();
@@ -234,7 +296,8 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
       ),
-      child: child,
+      // List tiles draw their ink on the nearest Material.
+      child: Material(type: MaterialType.transparency, child: child),
     );
   }
 
@@ -463,7 +526,7 @@ class _HomeScreenState extends State<HomeScreen> {
               Text(
                 online ? 'Online' : 'Offline',
                 style: TextStyle(
-                  color: Colors.red,
+                  color: online ? const Color(0xFF239B75) : Colors.red,
                   fontSize: 12,
                   fontWeight: FontWeight.bold,
                 ),
@@ -493,8 +556,9 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> toggleTrip() async {
+    if (shownBattery < 0) return;
     if (batteryMonitor.isTripActive) {
-      final saved = await batteryMonitor.endTrip(battery, DateTime.now());
+      final saved = await batteryMonitor.endTrip(shownBattery, DateTime.now());
       if (!mounted) return;
       setState(() {});
       showMessage(
@@ -505,9 +569,12 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
 
-    final result = batteryMonitor.checkBeforeTrip(battery);
+    final result = batteryMonitor.checkBeforeTrip(
+      shownBattery,
+      estimated: !widget.useSimulatedBattery && batteryEstimated,
+    );
     setState(() {
-      batteryMonitor.startTrip(battery, DateTime.now());
+      batteryMonitor.startTrip(shownBattery, DateTime.now());
     });
     await batteryWarningPresenter.present(
       context,
@@ -541,16 +608,14 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           const SizedBox(height: 10),
           Text(
-            average == null
-                ? 'Average usage per trip: Not enough trips yet'
-                : 'Average usage per trip: ${average.round()}%',
+            'Average usage: ${average.round()}% per trip',
             style: const TextStyle(color: muted, fontSize: 13),
           ),
           const SizedBox(height: 14),
           SizedBox(
             width: double.infinity,
             child: FilledButton.icon(
-              onPressed: battery < 0 ? null : toggleTrip,
+              onPressed: shownBattery < 0 ? null : toggleTrip,
               icon: Icon(tripActive ? Icons.stop : Icons.play_arrow),
               label: Text(tripActive ? 'End trip' : 'Start trip'),
               style: FilledButton.styleFrom(
@@ -589,7 +654,6 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         const SizedBox(height: 25),
         Text(motion),
-        if (low) const Text('LOW BATTERY'),
         const SizedBox(height: 25),
         sectionHeader('Device Overview'),
         buildConnectionCard(),
@@ -612,8 +676,12 @@ class _HomeScreenState extends State<HomeScreen> {
             Expanded(
               child: metricCard(
                 title: 'Battery',
-                value: voltage,
-                description: 'Device voltage',
+                value: widget.useSimulatedBattery
+                    ? batteryLabel(shownBattery, estimated: false)
+                    : batteryLabel(battery, estimated: batteryEstimated),
+                description: widget.useSimulatedBattery
+                    ? ''
+                    : voltage == '--' ? 'Voltage unavailable' : voltage,
                 icon: Icons.battery_charging_full,
                 color: Colors.green,
               ),

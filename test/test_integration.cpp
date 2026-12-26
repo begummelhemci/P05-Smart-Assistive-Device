@@ -1,5 +1,7 @@
 #include "telemetry.h"
 #include <cassert>
+#include <cstring>
+#include <initializer_list>
 int main() {
     SensorProcessor processor;
     SensorData raw{};
@@ -12,6 +14,12 @@ int main() {
     auto out = alerts(risk, false, false, 500);
     assert(out.soundAlert && out.vibrationAlert);
     auto f = encodeFrame(p, risk);
+    // BLE v1 fixture shared with mobil_app/test/battery_percent_test.dart.
+    const uint8_t expected[] = {
+        1, 3, 2, 255, 94, 1, 255, 255, 72, 13, 255, 255, 0, 0, 0, 0
+    };
+    static_assert(sizeof(expected) == sizeof(Frame), "BLE frame length");
+    assert(std::memcmp(&f, expected, sizeof f) == 0);
     assert(f.mm == 350 && f.mv == 3400 && f.flags == 2 && f.percent == 255);
     assert(f.tiltTenths == 65535 && alerts(RiskLevel::SAFE, false, true, 100).soundAlert);
     raw.distance_valid = raw.battery_valid = false;
@@ -20,6 +28,19 @@ int main() {
     raw.timestamp_ms = 500;
     p = processor.update(raw);
     assert(!p.distance_valid && !p.battery_low);
+    assert(encodeFrame(p, RiskLevel::UNRELIABLE).mv == 65535);
     assert(encodeFrame(p, RiskLevel::UNRELIABLE).mm == 65535);
     assert(alerts(RiskLevel::UNRELIABLE, true, false, 500).vibrationAlert);
+
+    // Valid echoes closer than the 20 cm target still drive both local alerts.
+    for (float cm : {2.0f, 19.9f, 20.0f}) {
+        processor.reset();
+        raw.distance_valid = true;
+        raw.distance_cm = cm;
+        p = processor.update(raw);
+        risk = detectObstacle(p.distance_cm, p.ttc_s, p.distance_valid, RiskLevel::SAFE);
+        assert(p.distance_valid && risk == RiskLevel::CRITICAL);
+        out = alerts(risk, false, false, raw.timestamp_ms);
+        assert(out.soundAlert && out.vibrationAlert);
+    }
 }

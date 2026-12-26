@@ -2,6 +2,15 @@
 #include "obstacle_detection.h"
 #include <cmath>
 
+namespace {
+struct LimitsCm { float enter, exit; };
+#if defined(P05_BENCH) && P05_BENCH
+constexpr LimitsCm warning{80, 90}, danger{50, 60}, critical{25, 35};
+#else
+constexpr LimitsCm warning{150, 170}, danger{100, 120}, critical{50, 70};
+#endif
+}
+
 RiskLevel detectObstacle(
     float distanceCm,
     float ttcSeconds,
@@ -25,28 +34,26 @@ RiskLevel detectObstacle(
         ttcSeconds >= 0.0f &&
         ttcSeconds < 2.0f;
 
-    // CRITICAL: below 50 cm, release above 70 cm
+    // Enter strictly below the threshold and release at the exit distance.
     const float criticalLimit =
-        (previousRisk == RiskLevel::CRITICAL) ? 70.0f : 50.0f;
+        (previousRisk == RiskLevel::CRITICAL) ? critical.exit : critical.enter;
 
     if (distanceCm < criticalLimit || criticalTTC) {
         return RiskLevel::CRITICAL;
     }
 
-    // DANGER: below 100 cm, release above 120 cm
     const float dangerLimit =
         (previousRisk == RiskLevel::DANGER ||
-         previousRisk == RiskLevel::CRITICAL) ? 120.0f : 100.0f;
+         previousRisk == RiskLevel::CRITICAL) ? danger.exit : danger.enter;
 
     if (distanceCm < dangerLimit || dangerTTC) {
         return RiskLevel::DANGER;
     }
 
-    // WARNING: enter below 150 cm, release at 170 cm or farther
     const float warningLimit =
         (previousRisk == RiskLevel::WARNING ||
          previousRisk == RiskLevel::DANGER ||
-         previousRisk == RiskLevel::CRITICAL) ? 170.0f : 150.0f;
+         previousRisk == RiskLevel::CRITICAL) ? warning.exit : warning.enter;
 
     if (distanceCm < warningLimit) {
         return RiskLevel::WARNING;
