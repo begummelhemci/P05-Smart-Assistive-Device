@@ -98,10 +98,7 @@ class _HomeScreenState extends State<HomeScreen> {
     });
 
     if (widget.useSimulatedBattery) {
-      simulatedBatteryTimer = Timer.periodic(
-        kSimulatedBatteryDropInterval,
-        (_) => setState(() {}),
-      );
+      startSimulatedBattery();
     }
   }
 
@@ -116,15 +113,26 @@ class _HomeScreenState extends State<HomeScreen> {
   bool batteryEstimated = false;
   final BatterySmoother batterySmoother = BatterySmoother();
   final Stopwatch clock = Stopwatch()..start();
-  bool low = false;
 
+  final SimulatedBatteryStorage simulatedBatteryStorage =
+      SimulatedBatteryStorage();
   Timer? simulatedBatteryTimer;
+  int simulatedBattery = -1;
 
-  int get shownBattery => widget.useSimulatedBattery
-      ? simulatedBatteryPercent(
-          kSimulatedBatteryDropInterval * (simulatedBatteryTimer?.tick ?? 0),
-        )
-      : battery;
+  Future<void> startSimulatedBattery() async {
+    final start = await simulatedBatteryStorage.loadPercent();
+    if (!mounted) return;
+    setState(() => simulatedBattery = start);
+    simulatedBatteryTimer = Timer.periodic(kSimulatedBatteryDropInterval, (t) {
+      final percent = simulatedBatteryPercent(start, t.tick);
+      if (percent == simulatedBattery) return;
+      setState(() => simulatedBattery = percent);
+      simulatedBatteryStorage.save(percent, DateTime.now());
+    });
+  }
+
+  int get shownBattery =>
+      widget.useSimulatedBattery ? simulatedBattery : battery;
 
   void disconnect() {
     batterySmoother.reset();
@@ -136,7 +144,7 @@ class _HomeScreenState extends State<HomeScreen> {
     device = null;
     if (!mounted) return;
     setState(() {
-      online = connecting = low = false;
+      online = connecting = false;
       risk = previousRisk = 'UNRELIABLE';
       motion = 'No telemetry';
       voltage = '--';
@@ -202,7 +210,6 @@ class _HomeScreenState extends State<HomeScreen> {
       // 255 means the firmware sends no percent, so estimate it from voltage.
       battery = bytes[3] == 255 ? batterySmoother.percent : reading.percent;
       batteryEstimated = bytes[3] == 255 && battery >= 0;
-      low = reading.low;
       voltage = mv == null ? '--' : '${(mv / 1000).toStringAsFixed(2)} V';
       motion = bytes[2] & 1 != 0 ? 'FALL DETECTED' :
           tilt == 65535 ? 'Motion unavailable' : 'Tilt ${tilt / 10}°';
@@ -628,7 +635,6 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         const SizedBox(height: 25),
         Text(motion),
-        if (low) const Text('LOW BATTERY'),
         const SizedBox(height: 25),
         sectionHeader('Device Overview'),
         buildConnectionCard(),
@@ -652,7 +658,7 @@ class _HomeScreenState extends State<HomeScreen> {
               child: metricCard(
                 title: 'Battery',
                 value: widget.useSimulatedBattery
-                    ? '$shownBattery%'
+                    ? batteryLabel(shownBattery, estimated: false)
                     : batteryLabel(battery, estimated: batteryEstimated),
                 description: widget.useSimulatedBattery
                     ? ''

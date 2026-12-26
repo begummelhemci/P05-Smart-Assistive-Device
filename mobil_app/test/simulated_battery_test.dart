@@ -20,26 +20,20 @@ List<int> frame() {
 }
 
 void main() {
-  group('simulatedBatteryPercent', () {
-    test('starts at 95', () {
-      expect(simulatedBatteryPercent(Duration.zero), 95);
-    });
-
-    test('drops 1 every 5 minutes', () {
-      expect(simulatedBatteryPercent(const Duration(minutes: 4, seconds: 59)), 95);
-      expect(simulatedBatteryPercent(const Duration(minutes: 5)), 94);
-      expect(simulatedBatteryPercent(const Duration(minutes: 9, seconds: 59)), 94);
-      expect(simulatedBatteryPercent(const Duration(minutes: 10)), 93);
-    });
-
-    test('never goes below 0', () {
-      expect(simulatedBatteryPercent(kSimulatedBatteryDropInterval * 95), 0);
-      expect(simulatedBatteryPercent(const Duration(days: 30)), 0);
-    });
+  test('the percent drops 1 per interval and never goes below 0', () {
+    expect(kSimulatedBatteryStartPercent, 95);
+    expect(kSimulatedBatteryDropInterval, const Duration(minutes: 5));
+    expect(simulatedBatteryPercent(95, 0), 95);
+    expect(simulatedBatteryPercent(95, 2), 93);
+    expect(simulatedBatteryPercent(3, 3), 0);
+    expect(simulatedBatteryPercent(3, 50), 0);
   });
 
-  Future<dynamic> openApp(WidgetTester tester, {bool? simulated}) async {
-    SharedPreferences.setMockInitialValues({});
+  Future<dynamic> openApp(WidgetTester tester, {
+    bool? simulated,
+    Map<String, Object> saved = const {},
+  }) async {
+    SharedPreferences.setMockInitialValues(saved);
     await tester.pumpWidget(
       simulated == null
           ? const SmartAssistiveApp()
@@ -74,13 +68,48 @@ void main() {
     expect(find.text('Voltage unavailable'), findsNothing);
     expect(find.text('250'), findsOneWidget);
     expect(find.text('Tilt 12.3°'), findsOneWidget);
-    expect(find.text('LOW BATTERY'), findsOneWidget);
+    expect(find.textContaining('LOW BATTERY'), findsNothing);
 
     state.disconnect();
     await tester.pump(kSimulatedBatteryDropInterval);
     expect(find.text('94%'), findsOneWidget);
     await tester.pump(kSimulatedBatteryDropInterval);
     expect(find.text('93%'), findsOneWidget);
+  });
+
+  testWidgets('the value is saved and continues after a restart', (
+    tester,
+  ) async {
+    await openApp(tester);
+    await tester.pump(const Duration(minutes: 4, seconds: 59));
+    expect(find.text('95%'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(kSimulatedBatteryDropInterval);
+    expect(find.text('93%'), findsOneWidget);
+
+    // Close the app for a while, then read the saved values again.
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(hours: 3));
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    expect(prefs.getInt(SimulatedBatteryStorage.percentKey), 93);
+    expect(
+      DateTime.tryParse(prefs.getString(SimulatedBatteryStorage.lastDropKey)!),
+      isNotNull,
+    );
+
+    await tester.pumpWidget(const SmartAssistiveApp());
+    await tester.pump();
+    expect(find.text('93%'), findsOneWidget);
+    await tester.pump(kSimulatedBatteryDropInterval);
+    expect(find.text('92%'), findsOneWidget);
+  });
+
+  testWidgets('a saved value is used and stops at 0', (tester) async {
+    await openApp(tester, saved: {SimulatedBatteryStorage.percentKey: 1});
+    expect(find.text('1%'), findsOneWidget);
+    await tester.pump(kSimulatedBatteryDropInterval * 3);
+    expect(find.text('0%'), findsOneWidget);
   });
 
   testWidgets('kUseSimulatedBattery = false uses the real device value', (
@@ -95,6 +124,7 @@ void main() {
     expect(state.shownBattery, 40);
     expect(find.text('~40% (est.)'), findsOneWidget);
     expect(find.text('3.80 V'), findsOneWidget);
+    expect(find.textContaining('LOW BATTERY'), findsNothing);
     state.disconnect();
     await tester.pump();
   });

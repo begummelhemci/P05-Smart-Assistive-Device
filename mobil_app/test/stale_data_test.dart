@@ -47,7 +47,7 @@ void main() {
     expect(find.text('Tilt 12.3°'), findsOneWidget);
     expect(find.textContaining('% (est.)'), findsOneWidget);
     expect(find.text('3.73 V'), findsOneWidget);
-    expect(find.text('LOW BATTERY'), findsOneWidget);
+    expect(find.textContaining('LOW BATTERY'), findsNothing);
     expect(tripButton(tester, 'Start trip').onPressed, isNotNull);
   }
 
@@ -59,7 +59,6 @@ void main() {
     expect(find.text('UNRELIABLE'), findsNWidgets(2));
     expect(find.text('No telemetry'), findsOneWidget);
     expect(find.text('Voltage unavailable'), findsOneWidget);
-    expect(find.text('LOW BATTERY'), findsNothing);
     expect(tripButton(tester, 'Start trip').onPressed, isNull);
   }
 
