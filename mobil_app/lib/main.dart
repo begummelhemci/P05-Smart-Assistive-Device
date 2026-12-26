@@ -11,6 +11,7 @@ import 'battery_monitor.dart';
 import 'battery_percent.dart';
 import 'battery_smoother.dart';
 import 'battery_warning_presenter.dart';
+import 'demo_battery.dart';
 import 'shared_prefs_usage_storage.dart';
 
 void main() {
@@ -104,6 +105,36 @@ class _HomeScreenState extends State<HomeScreen> {
   final Stopwatch clock = Stopwatch()..start();
   bool low = false;
 
+  // Demo battery: on while the timer exists. Not saved, so off at app start.
+  Timer? demoTimer;
+  BatteryMonitor? demoMonitor;
+  bool get demoBattery => demoTimer != null;
+
+  int get shownBattery => demoBattery
+      ? demoBatteryPercent(kDemoBatteryDropInterval * demoTimer!.tick)
+      : battery;
+
+  /// Demo trips go to a temporary copy, so they never change the real history.
+  BatteryMonitor get trips => demoMonitor ?? batteryMonitor;
+
+  void setDemoBattery(bool on) {
+    setState(() {
+      demoTimer?.cancel();
+      demoTimer = null;
+      demoMonitor = null;
+      if (!on) return;
+      demoTimer = Timer.periodic(
+        kDemoBatteryDropInterval,
+        (_) => setState(() {}),
+      );
+      final copy = InMemoryUsageStorage()..save(batteryMonitor.trips);
+      demoMonitor = BatteryMonitor(copy)
+        ..init().then((_) {
+          if (mounted) setState(() {});
+        });
+    });
+  }
+
   void disconnect() {
     batterySmoother.reset();
     timer?.cancel();
@@ -194,6 +225,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    demoTimer?.cancel();
     timer?.cancel();
     packets?.cancel();
     link?.cancel();
@@ -247,7 +279,8 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
       ),
-      child: child,
+      // List tiles draw their ink on the nearest Material.
+      child: Material(type: MaterialType.transparency, child: child),
     );
   }
 
@@ -506,9 +539,9 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> toggleTrip() async {
-    if (battery < 0) return;
-    if (batteryMonitor.isTripActive) {
-      final saved = await batteryMonitor.endTrip(battery, DateTime.now());
+    if (shownBattery < 0) return;
+    if (trips.isTripActive) {
+      final saved = await trips.endTrip(shownBattery, DateTime.now());
       if (!mounted) return;
       setState(() {});
       showMessage(
@@ -519,12 +552,12 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
 
-    final result = batteryMonitor.checkBeforeTrip(
-      battery,
-      estimated: batteryEstimated,
+    final result = trips.checkBeforeTrip(
+      shownBattery,
+      estimated: !demoBattery && batteryEstimated,
     );
     setState(() {
-      batteryMonitor.startTrip(battery, DateTime.now());
+      trips.startTrip(shownBattery, DateTime.now());
     });
     await batteryWarningPresenter.present(
       context,
@@ -535,8 +568,8 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget buildBatteryCard() {
-    final average = batteryMonitor.averageUsagePercent;
-    final tripActive = batteryMonitor.isTripActive;
+    final average = trips.averageUsagePercent;
+    final tripActive = trips.isTripActive;
 
     return panel(
       child: Column(
@@ -567,7 +600,7 @@ class _HomeScreenState extends State<HomeScreen> {
           SizedBox(
             width: double.infinity,
             child: FilledButton.icon(
-              onPressed: battery < 0 ? null : toggleTrip,
+              onPressed: shownBattery < 0 ? null : toggleTrip,
               icon: Icon(tripActive ? Icons.stop : Icons.play_arrow),
               label: Text(tripActive ? 'End trip' : 'Start trip'),
               style: FilledButton.styleFrom(
@@ -606,7 +639,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         const SizedBox(height: 25),
         Text(motion),
-        if (low) const Text('LOW BATTERY'),
+        if (low && !demoBattery) const Text('LOW BATTERY'),
         const SizedBox(height: 25),
         sectionHeader('Device Overview'),
         buildConnectionCard(),
@@ -629,8 +662,12 @@ class _HomeScreenState extends State<HomeScreen> {
             Expanded(
               child: metricCard(
                 title: 'Battery',
-                value: batteryLabel(battery, estimated: batteryEstimated),
-                description: voltage == '--' ? 'Voltage unavailable' : voltage,
+                value: demoBattery
+                    ? '$shownBattery% (simulated)'
+                    : batteryLabel(battery, estimated: batteryEstimated),
+                description: demoBattery
+                    ? 'Demo mode, not a real reading'
+                    : voltage == '--' ? 'Voltage unavailable' : voltage,
                 icon: Icons.battery_charging_full,
                 color: Colors.green,
               ),
@@ -871,6 +908,19 @@ class _HomeScreenState extends State<HomeScreen> {
                 },
               ),
             ],
+          ),
+        ),
+
+        const SizedBox(height: 25),
+        sectionHeader('Demo'),
+        panel(
+          padding: EdgeInsets.zero,
+          child: settingTile(
+            icon: Icons.science_outlined,
+            title: 'Demo battery (simulated)',
+            subtitle: 'Shows a simulated battery instead of the real one',
+            value: demoBattery,
+            onChanged: setDemoBattery,
           ),
         ),
 
