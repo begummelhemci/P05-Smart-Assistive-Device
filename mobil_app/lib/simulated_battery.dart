@@ -1,7 +1,7 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
 const bool kUseSimulatedBattery = true;
-const int kSimulatedBatteryStartPercent = 25;
+const int kSimulatedBatteryStartPercent = 95;
 const Duration kSimulatedBatteryDropInterval = Duration(minutes: 5);
 const Duration kSimulatedBatteryTick = Duration(seconds: 1);
 const Duration kSimulatedBatterySaveInterval = Duration(seconds: 10);
