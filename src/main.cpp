@@ -1,4 +1,5 @@
 #include "telemetry.h"
+#include "battery.h"
 #include "imu.h"
 #include "hardware_config.h"
 #include <Arduino.h>
@@ -7,10 +8,10 @@
 #include "pins.h"
 namespace hw = Hardware;
 constexpr uint32_t ECHO_TIMEOUT_US = 30000;
-constexpr int BATTERY_SAMPLES = 8;
 ProcessingConfig config() {
     ProcessingConfig c;
-    if (hw::battery) c.batteryLowV = hw::lowV;
+    c.batteryLowV = hw::lowV;
+    c.batteryRecoveryV = hw::recoveryV;
     return c;
 }
 SensorProcessor processor(config());
@@ -180,6 +181,7 @@ float readDistance(uint8_t trigPin, uint8_t echoPin) {
 
     float distance = duration * 0.0343f / 2.0f;
 
+    // Target 20-400 cm. Keep valid close echoes (2 to <20 cm) for CRITICAL.
     if (distance < 2.0f || distance > 400.0f) {
         return NAN;
     }
@@ -189,26 +191,16 @@ float readDistance(uint8_t trigPin, uint8_t echoPin) {
 
 
 // Read battery voltage through voltage divider
-float readBatteryVoltage() {
-
-    if (!hw::battery) {
-        return NAN;
+float readBatteryVoltage(uint32_t now) {
+    static uint32_t last = 0;
+    static float volts = NAN;
+    if (hw::battery && now - last >= 1000) {
+        last = now;
+        volts = Battery::measure(hw::battery, [] {
+            return analogReadMilliVolts(Pins::BATTERY_PIN);
+        });
     }
-
-    uint32_t totalMilliVolts = 0;
-
-    for (uint8_t i = 0; i < BATTERY_SAMPLES; i++) {
-        totalMilliVolts +=
-            analogReadMilliVolts(Pins::BATTERY_PIN);
-
-
-    }
-
-    float adcVoltage =
-        (totalMilliVolts / (float)BATTERY_SAMPLES) / 1000.0f;
-
-    float v = adcVoltage * hw::divider;
-    return v > 0 && v <= hw::maxV && adcVoltage < 3.1f ? v : NAN;
+    return volts;
 }
 
 
@@ -255,6 +247,7 @@ void printJSON(const SensorData& data, const ProcessedData& p) {
 
     Serial.print(",\"battery_v\":");
     printValue(data.battery_v);
+    if (hw::battery) Serial.print(",\"battery_calibrated\":false");
 
     Serial.print(",\"distance_valid\":");
     Serial.print(data.distance_valid ? "true" : "false");
@@ -283,7 +276,12 @@ void setup() {
         digitalWrite(Pins::TRIG_PIN, LOW);
         pinMode(Pins::ECHO_PIN, INPUT);
     }
-    if (hw::battery) analogReadResolution(12);
+    if (hw::battery) {
+        analogReadResolution(12);
+        // D1 is the only ADC input. Set attenuation before channel creation.
+        analogSetAttenuation(ADC_11db);
+        Serial.println("[D1] battery measurement UNCALIBRATED (nominal divider 2.0)");
+    }
     if (hw::buzzer) {
         pinMode(Pins::BUZZER, OUTPUT);
         digitalWrite(Pins::BUZZER, LOW);
@@ -315,7 +313,7 @@ void loop() {
         d.distance_cm = readDistance(Pins::TRIG_PIN, Pins::ECHO_PIN);
     }
     d.distance_valid = isfinite(d.distance_cm);
-    d.battery_v = readBatteryVoltage();
+    d.battery_v = readBatteryVoltage(now);
     d.battery_valid = isfinite(d.battery_v);
     auto p = processor.update(d);
     risk = detectObstacle(p.distance_cm, p.ttc_s, p.distance_valid, risk);

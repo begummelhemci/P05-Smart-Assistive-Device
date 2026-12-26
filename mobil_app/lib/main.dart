@@ -98,6 +98,7 @@ class _HomeScreenState extends State<HomeScreen> {
   String risk = 'UNRELIABLE';
   String motion = 'No telemetry';
   String voltage = '--';
+  bool batteryEstimated = false;
   bool low = false;
 
   void disconnect() {
@@ -112,6 +113,7 @@ class _HomeScreenState extends State<HomeScreen> {
       risk = previousRisk = 'UNRELIABLE';
       motion = 'No telemetry';
       voltage = '--';
+      batteryEstimated = false;
       distance = battery = -1;
     });
   }
@@ -158,7 +160,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!mounted || bytes.length != 16 || bytes[0] != 1 || bytes[1] >= levels.length) return;
     final data = ByteData.sublistView(Uint8List.fromList(bytes));
     int word(int i) => data.getUint16(i, Endian.little);
-    final mm = word(4), tilt = word(6), mv = word(8);
+    final mm = word(4), tilt = word(6);
     if ((mm == 65535) != (bytes[1] == 4) || (mm != 65535 && (mm < 20 || mm > 4000))) return;
     timer?.cancel();
     timer = Timer(const Duration(seconds: 2), disconnect);
@@ -167,9 +169,11 @@ class _HomeScreenState extends State<HomeScreen> {
       online = true;
       distance = mm == 65535 ? -1 : (mm / 10).round();
       risk = levels[bytes[1]];
-      battery = bytes[3] <= 100 ? bytes[3] : batteryPercentFromMillivolts(mv);
-      low = bytes[2] & 2 != 0;
-      voltage = mv == 65535 ? '--' : '${(mv / 1000).toStringAsFixed(2)} V';
+      final reading = readBattery(data);
+      battery = reading.percent;
+      batteryEstimated = reading.estimated;
+      low = reading.low;
+      voltage = reading.voltage;
       motion = bytes[2] & 1 != 0 ? 'FALL DETECTED' :
           tilt == 65535 ? 'Motion unavailable' : 'Tilt ${tilt / 10}°';
       if (risk != previousRisk && distance >= 0 && risk != 'SAFE') {
@@ -613,8 +617,8 @@ class _HomeScreenState extends State<HomeScreen> {
             Expanded(
               child: metricCard(
                 title: 'Battery',
-                value: voltage,
-                description: 'Device voltage',
+                value: battery < 0 ? '--' : '${batteryEstimated ? '≈' : ''}$battery%',
+                description: voltage == '--' ? 'Voltage unavailable' : voltage,
                 icon: Icons.battery_charging_full,
                 color: Colors.green,
               ),
