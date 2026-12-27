@@ -1,11 +1,15 @@
 import 'package:flutter/foundation.dart';
+
 import 'dart:typed_data';
+
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
+
 import 'dart:async';
 
 import 'package:vibration/vibration.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 
 import 'battery_monitor.dart';
 import 'battery_percent.dart';
@@ -59,7 +63,10 @@ class AlertRecord {
 }
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key, this.useSimulatedBattery = kUseSimulatedBattery});
+  const HomeScreen({
+    super.key,
+    this.useSimulatedBattery = kUseSimulatedBattery,
+  });
 
   final bool useSimulatedBattery;
 
@@ -71,12 +78,13 @@ class _HomeScreenState extends State<HomeScreen> {
   bool soundEnabled = true;
   bool vibrationEnabled = true;
 
+  final FlutterTts obstacleTts = FlutterTts();
+
   int distance = -1;
   int battery = -1;
   int selectedPage = 0;
 
   String historyFilter = 'ALL';
-
 
   final List<AlertRecord> alertHistory = [];
 
@@ -92,6 +100,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    _initializeObstacleTts();
 
     batteryMonitor.init().then((_) {
       if (mounted) setState(() {});
@@ -175,30 +184,45 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() => connecting = true);
     try {
       if (defaultTargetPlatform == TargetPlatform.android) {
-        final grants = await [Permission.bluetoothScan, Permission.bluetoothConnect].request();
+        final grants = await [
+          Permission.bluetoothScan,
+          Permission.bluetoothConnect,
+        ].request();
         if (!grants.values.every((s) => s.isGranted)) {
           throw Exception('Bluetooth permissions required');
         }
       }
       final service = Guid('a3250001-9412-4972-b05a-0b78292e4b19');
       final id = Guid('a3250002-9412-4972-b05a-0b78292e4b19');
-      await FlutterBluePlus.startScan(withServices: [service], timeout: const Duration(seconds: 8));
+      await FlutterBluePlus.startScan(
+        withServices: [service],
+        timeout: const Duration(seconds: 8),
+      );
       final results = await FlutterBluePlus.scanResults
-          .firstWhere((r) => r.isNotEmpty).timeout(const Duration(seconds: 9));
+          .firstWhere((r) => r.isNotEmpty)
+          .timeout(const Duration(seconds: 9));
       await FlutterBluePlus.stopScan();
       if (!mounted) return;
       final peer = results.first.device;
       device = peer;
       await peer.connect(timeout: const Duration(seconds: 10));
-      if (!mounted || device != peer) { await peer.disconnect(); return; }
+      if (!mounted || device != peer) {
+        await peer.disconnect();
+        return;
+      }
       final services = await peer.discoverServices();
       if (!mounted || device != peer) return;
-      final chr = services.firstWhere((s) => s.uuid == service)
-          .characteristics.firstWhere((c) => c.uuid == id);
+      final chr = services
+          .firstWhere((s) => s.uuid == service)
+          .characteristics
+          .firstWhere((c) => c.uuid == id);
       link = peer.connectionState.listen((state) {
         if (state == BluetoothConnectionState.disconnected) disconnect();
       });
-      packets = chr.onValueReceived.listen(receive, onError: (_) => disconnect());
+      packets = chr.onValueReceived.listen(
+        receive,
+        onError: (_) => disconnect(),
+      );
       timer = Timer(const Duration(seconds: 5), disconnect);
       await chr.setNotifyValue(true);
     } catch (e) {
@@ -208,21 +232,71 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<void> _initializeObstacleTts() async {
+    try {
+      await obstacleTts.setLanguage('en-US');
+      await obstacleTts.setSpeechRate(0.48);
+      await obstacleTts.setPitch(1.0);
+      await obstacleTts.setVolume(1.0);
+      await obstacleTts.awaitSpeakCompletion(true);
+    } catch (e) {
+      debugPrint('Could not initialize obstacle speech: $e');
+    }
+  }
+
+  Future<void> _speakObstacleWarning(String level, int distanceCm) async {
+    if (!soundEnabled || !mounted || distanceCm < 0) return;
+
+    String message;
+    switch (level) {
+      case 'WARNING':
+        message = 'Warning. Obstacle ahead. $distanceCm centimeters.';
+        break;
+      case 'DANGER':
+        message = 'Danger. Obstacle close. $distanceCm centimeters.';
+        break;
+      case 'CRITICAL':
+        message =
+            'Critical. Stop. Obstacle very close. $distanceCm centimeters.';
+        break;
+      default:
+        return;
+    }
+
+    try {
+      await obstacleTts.stop();
+      if (!mounted || !soundEnabled) return;
+      await obstacleTts.speak(message);
+    } catch (e) {
+      debugPrint('Could not speak obstacle warning: $e');
+    }
+  }
+
   void receive(List<int> bytes) {
     const levels = ['SAFE', 'WARNING', 'DANGER', 'CRITICAL', 'UNRELIABLE'];
-    if (!mounted || bytes.length != 16 || bytes[0] != 1 || bytes[1] >= levels.length) return;
+    if (!mounted ||
+        bytes.length != 16 ||
+        bytes[0] != 1 ||
+        bytes[1] >= levels.length)
+      return;
     final data = ByteData.sublistView(Uint8List.fromList(bytes));
     int word(int i) => data.getUint16(i, Endian.little);
     final mm = word(4), tilt = word(6);
-    if ((mm == 65535) != (bytes[1] == 4) || (mm != 65535 && (mm < 20 || mm > 4000))) return;
+    if ((mm == 65535) != (bytes[1] == 4) ||
+        (mm != 65535 && (mm < 20 || mm > 4000)))
+      return;
     timer?.cancel();
     timer = Timer(const Duration(seconds: 2), disconnect);
     if (widget.useSimulatedBattery && !online) startSimulatedBattery();
+    final nextDistance = mm == 65535 ? -1 : (mm / 10).round();
+    final nextRisk = levels[bytes[1]];
+    final riskChanged = nextRisk != previousRisk;
+
     setState(() {
       connecting = false;
       online = true;
-      distance = mm == 65535 ? -1 : (mm / 10).round();
-      risk = levels[bytes[1]];
+      distance = nextDistance;
+      risk = nextRisk;
       final reading = readBattery(data);
       batterySmoother.add(word(8), clock.elapsed);
       final mv = batterySmoother.millivolts;
@@ -230,14 +304,31 @@ class _HomeScreenState extends State<HomeScreen> {
       battery = bytes[3] == 255 ? batterySmoother.percent : reading.percent;
       batteryEstimated = bytes[3] == 255 && battery >= 0;
       voltage = mv == null ? '--' : '${(mv / 1000).toStringAsFixed(2)} V';
-      motion = bytes[2] & 1 != 0 ? 'FALL DETECTED' :
-          tilt == 65535 ? 'Motion unavailable' : 'Tilt ${tilt / 10}°';
-      if (risk != previousRisk && distance >= 0 && risk != 'SAFE') {
-        alertHistory.insert(0, AlertRecord(distance: distance, risk: risk, time: DateTime.now()));
+      motion = bytes[2] & 1 != 0
+          ? 'FALL DETECTED'
+          : tilt == 65535
+          ? 'Motion unavailable'
+          : 'Tilt ${tilt / 10}°';
+      if (riskChanged &&
+          distance >= 0 &&
+          risk != 'SAFE' &&
+          risk != 'UNRELIABLE') {
+        alertHistory.insert(
+          0,
+          AlertRecord(distance: distance, risk: risk, time: DateTime.now()),
+        );
         if (vibrationEnabled) Vibration.vibrate(duration: 500);
       }
       previousRisk = risk;
     });
+
+    // Speak only when the firmware-reported risk level changes, not on every BLE packet.
+    if (riskChanged &&
+        nextDistance >= 0 &&
+        nextRisk != 'SAFE' &&
+        nextRisk != 'UNRELIABLE') {
+      _speakObstacleWarning(nextRisk, nextDistance);
+    }
   }
 
   @override
@@ -247,8 +338,10 @@ class _HomeScreenState extends State<HomeScreen> {
     packets?.cancel();
     link?.cancel();
     device?.disconnect();
+    obstacleTts.stop();
     super.dispose();
   }
+
   Color get riskColor {
     if (risk == 'UNRELIABLE') return Colors.grey;
     if (risk == 'CRITICAL') return const Color(0xFF8B0000);
@@ -453,12 +546,19 @@ class _HomeScreenState extends State<HomeScreen> {
             ],
           ),
           const SizedBox(height: 28),
-          Text(
-            distance < 0 ? '--' : '$distance',
-            style: const TextStyle(
-              fontSize: 62,
-              fontWeight: FontWeight.bold,
-              color: navy,
+          Semantics(
+            label: distance < 0
+                ? 'Obstacle distance unavailable'
+                : 'Obstacle distance $distance centimeters',
+            child: ExcludeSemantics(
+              child: Text(
+                distance < 0 ? '--' : '$distance',
+                style: const TextStyle(
+                  fontSize: 62,
+                  fontWeight: FontWeight.bold,
+                  color: navy,
+                ),
+              ),
             ),
           ),
           const Text(
@@ -537,9 +637,19 @@ class _HomeScreenState extends State<HomeScreen> {
           SizedBox(
             width: double.infinity,
             child: FilledButton.icon(
-              onPressed: connecting ? null : online ? disconnect : connect,
+              onPressed: connecting
+                  ? null
+                  : online
+                  ? disconnect
+                  : connect,
               icon: const Icon(Icons.bluetooth_searching),
-              label: Text(online ? 'Disconnect' : connecting ? 'Connecting...' : 'Connect Device'),
+              label: Text(
+                online
+                    ? 'Disconnect'
+                    : connecting
+                    ? 'Connecting...'
+                    : 'Connect Device',
+              ),
               style: FilledButton.styleFrom(
                 backgroundColor: teal,
                 foregroundColor: Colors.white,
@@ -629,7 +739,6 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
           const SizedBox(height: 10),
-
         ],
       ),
     );
@@ -681,7 +790,9 @@ class _HomeScreenState extends State<HomeScreen> {
                     : batteryLabel(battery, estimated: batteryEstimated),
                 description: widget.useSimulatedBattery
                     ? ''
-                    : voltage == '--' ? 'Voltage unavailable' : voltage,
+                    : voltage == '--'
+                    ? 'Voltage unavailable'
+                    : voltage,
                 icon: Icons.battery_charging_full,
                 color: Colors.green,
               ),
@@ -905,7 +1016,7 @@ class _HomeScreenState extends State<HomeScreen> {
               settingTile(
                 icon: Icons.volume_up_outlined,
                 title: 'Sound Alert',
-                subtitle: 'Audible buzzer warning',
+                subtitle: 'Voice warning and audible alerts',
                 value: soundEnabled,
                 onChanged: (value) {
                   setState(() => soundEnabled = value);
