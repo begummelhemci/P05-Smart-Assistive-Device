@@ -19,16 +19,20 @@ void main() {
     await monitor.init();
   });
 
-  test('no history gives no warning', () {
-    expect(monitor.averageUsagePercent, isNull);
-    expect(monitor.checkBeforeTrip(50).level, BatteryWarningLevel.none);
+  test('the default 30% average is used from the first trip', () {
+    expect(monitor.averageUsagePercent, 30);
+    expect(monitor.checkBeforeTrip(30).level, BatteryWarningLevel.none);
+    expect(monitor.checkBeforeTrip(29).level, BatteryWarningLevel.low);
   });
 
-  test('fewer than 3 trips gives no warning', () async {
-    await trip(100, 70);
-    await trip(100, 70);
-    expect(monitor.averageUsagePercent, isNull);
-    expect(monitor.checkBeforeTrip(20).level, BatteryWarningLevel.none);
+  test('the real average replaces the default after 3 trips', () async {
+    await trip(100, 88);
+    await trip(100, 90);
+    expect(monitor.averageUsagePercent, kDefaultTripUsagePercent);
+    await trip(100, 86);
+    expect(monitor.averageUsagePercent, 12);
+    expect(monitor.checkBeforeTrip(12).level, BatteryWarningLevel.none);
+    expect(monitor.checkBeforeTrip(11).level, BatteryWarningLevel.low);
   });
 
   test('enough battery gives no warning', () async {
@@ -57,7 +61,7 @@ void main() {
   test('battery at or below 10% is critical even with no history', () {
     expect(monitor.checkBeforeTrip(10).level, BatteryWarningLevel.critical);
     expect(monitor.checkBeforeTrip(5).level, BatteryWarningLevel.critical);
-    expect(monitor.checkBeforeTrip(11).level, BatteryWarningLevel.none);
+    expect(monitor.checkBeforeTrip(11).level, BatteryWarningLevel.low);
   });
 
   test('short trips and charged trips are not saved', () async {

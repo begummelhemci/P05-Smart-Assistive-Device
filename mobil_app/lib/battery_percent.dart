@@ -61,3 +61,10 @@ int batteryPercentFromMillivolts(int mv) {
     low: valid && (frame.getUint8(2) & 2) != 0,
   );
 }
+
+/// Battery text for the UI. A percent calculated from voltage is marked as an
+/// estimate because the calibration is not confirmed.
+String batteryLabel(int percent, {required bool estimated}) {
+  if (percent < 0) return '--';
+  return estimated ? '~$percent% (est.)' : '$percent%';
+}
