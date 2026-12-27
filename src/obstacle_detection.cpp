@@ -2,6 +2,22 @@
 #include "obstacle_detection.h"
 #include <cmath>
 
+namespace {
+struct LimitsCm { float enter, exit; };
+#if defined(P05_BENCH) && P05_BENCH
+constexpr LimitsCm warning{80, 90}, danger{50, 60}, critical{25, 35};
+#else
+constexpr LimitsCm warning{400, 400}, danger{100, 100}, critical{20, 20};
+#endif
+}
+
+RiskLevel ttcRisk(float seconds) {
+    if (!std::isfinite(seconds) || seconds < 0.0f) return RiskLevel::SAFE;
+    if (seconds < 1.0f) return RiskLevel::CRITICAL;
+    if (seconds < 2.0f) return RiskLevel::DANGER;
+    return RiskLevel::SAFE;
+}
+
 RiskLevel detectObstacle(
     float distanceCm,
     float ttcSeconds,
@@ -14,43 +30,40 @@ RiskLevel detectObstacle(
         return RiskLevel::UNRELIABLE;
     }
 
-    // Check TTC conditions
-    const bool criticalTTC =
-        std::isfinite(ttcSeconds) &&
-        ttcSeconds >= 0.0f &&
-        ttcSeconds < 1.0f;
+    const auto approach = ttcRisk(ttcSeconds);
 
-    const bool dangerTTC =
-        std::isfinite(ttcSeconds) &&
-        ttcSeconds >= 0.0f &&
-        ttcSeconds < 2.0f;
-
-    // CRITICAL: below 50 cm, release above 70 cm
-    const float criticalLimit =
-        (previousRisk == RiskLevel::CRITICAL) ? 70.0f : 50.0f;
-
-    if (distanceCm < criticalLimit || criticalTTC) {
+#if defined(P05_BENCH) && P05_BENCH
+    const float criticalLimit = previousRisk == RiskLevel::CRITICAL
+        ? critical.exit : critical.enter;
+    if (distanceCm < criticalLimit || approach == RiskLevel::CRITICAL)
+        return RiskLevel::CRITICAL;
+    const float dangerLimit = previousRisk == RiskLevel::DANGER ||
+        previousRisk == RiskLevel::CRITICAL ? danger.exit : danger.enter;
+    if (distanceCm < dangerLimit || approach == RiskLevel::DANGER)
+        return RiskLevel::DANGER;
+    const float warningLimit = previousRisk == RiskLevel::WARNING ||
+        previousRisk == RiskLevel::DANGER || previousRisk == RiskLevel::CRITICAL
+            ? warning.exit : warning.enter;
+    if (distanceCm < warningLimit) return RiskLevel::WARNING;
+    return RiskLevel::SAFE;
+#else
+    if (distanceCm <= critical.enter || approach == RiskLevel::CRITICAL) {
         return RiskLevel::CRITICAL;
     }
 
-    // DANGER: below 100 cm, release above 120 cm
-    const float dangerLimit =
-        (previousRisk == RiskLevel::DANGER ||
-         previousRisk == RiskLevel::CRITICAL) ? 120.0f : 100.0f;
-
-    if (distanceCm < dangerLimit || dangerTTC) {
+    const float dangerLimit = previousRisk == RiskLevel::DANGER ||
+        previousRisk == RiskLevel::CRITICAL ? danger.exit : danger.enter;
+    if ((distanceCm > critical.enter && distanceCm <= dangerLimit) ||
+        approach == RiskLevel::DANGER) {
         return RiskLevel::DANGER;
     }
 
-    // WARNING: enter below 150 cm, release at 170 cm or farther
-    const float warningLimit =
-        (previousRisk == RiskLevel::WARNING ||
-         previousRisk == RiskLevel::DANGER ||
-         previousRisk == RiskLevel::CRITICAL) ? 170.0f : 150.0f;
-
-    if (distanceCm < warningLimit) {
+    const float warningLimit = previousRisk == RiskLevel::WARNING ||
+        previousRisk == RiskLevel::DANGER || previousRisk == RiskLevel::CRITICAL
+            ? warning.exit : warning.enter;
+    if (distanceCm > danger.enter && distanceCm <= warningLimit)
         return RiskLevel::WARNING;
-    }
 
     return RiskLevel::SAFE;
+#endif
 }

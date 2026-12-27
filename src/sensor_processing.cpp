@@ -125,6 +125,7 @@ SensorProcessor::SensorProcessor(const ProcessingConfig& config)
 
 void SensorProcessor::reset() {
     distance_.reset();
+    batteryLow_ = false;
 
     hasMotion_ = false;
     lastMotionMs_ = 0;
@@ -160,7 +161,11 @@ ProcessedData SensorProcessor::update(const SensorData& raw) {
     // ---------- Battery ----------
     out.battery_valid = raw.battery_valid && std::isfinite(raw.battery_v);
     out.battery_v = out.battery_valid ? raw.battery_v : NaN;
-    out.battery_low = out.battery_valid && raw.battery_v < config_.batteryLowV;
+    if (out.battery_valid) {
+        batteryLow_ = raw.battery_v < (batteryLow_ ? config_.batteryRecoveryV
+                                                  : config_.batteryLowV);
+    }
+    out.battery_low = out.battery_valid && batteryLow_;
 
     return out;
 }

@@ -9,6 +9,8 @@ enum class RiskLevel {
     UNRELIABLE = 4
 };
 
+RiskLevel ttcRisk(float ttcSeconds);
+
 RiskLevel detectObstacle(
     float distanceCm,
     float ttcSeconds,

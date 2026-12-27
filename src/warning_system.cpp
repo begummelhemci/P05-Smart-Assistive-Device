@@ -11,7 +11,6 @@ WarningOutput getWarningOutput(RiskLevel riskLevel)
     break;
 
   case RiskLevel::WARNING:
-    output.vibrationAlert = true;
     break;
 
   case RiskLevel::DANGER:

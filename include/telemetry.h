@@ -3,12 +3,71 @@
 #include "warning_system.h"
 #include <cmath>
 
-inline WarningOutput alerts(RiskLevel risk, bool fall, bool low, uint32_t ms) {
-    auto output = getWarningOutput(risk);
-    if (fall) return {true, true};
-    if (low && ms % 10000 < 200) output.soundAlert = true;
-    return output;
-}
+class AlertController {
+    uint32_t periodMs_ = 0;
+    uint32_t nextToggleMs_ = 0;
+    bool buzzerOn_ = false;
+
+    bool obstacleSound(const ProcessedData& data, uint32_t now) {
+        const float cm = data.distance_cm;
+        if (!data.distance_valid || !std::isfinite(cm) || cm < 0) {
+            periodMs_ = 0;
+            buzzerOn_ = false;
+            return false;
+        }
+        const auto approach = ttcRisk(data.ttc_s);
+        if (cm <= 20 || approach == RiskLevel::CRITICAL) {
+            periodMs_ = 0;
+            buzzerOn_ = true;
+            return true;
+        }
+        // Distance bands describe the nominal cadence. TTC can only make the
+        // warning earlier/faster, never silence it.
+        uint32_t requested = 0;
+        if (cm >= 300 && cm <= 400) requested = 2000;
+        else if (cm >= 200) requested = 1500;
+        else if (cm >= 100) requested = 1000;
+        else if (cm >= 50) requested = 500;
+        else if (cm > 20) requested = 250;
+        if (approach == RiskLevel::DANGER)
+            requested = requested ? (requested < 250 ? requested : 250) : 250;
+
+        if (!requested) {
+            periodMs_ = 0;
+            buzzerOn_ = false;
+            return false;
+        }
+        if (requested != periodMs_) {
+            periodMs_ = requested;
+            buzzerOn_ = true;
+            nextToggleMs_ = now + 100;
+            return true;
+        }
+        if (static_cast<int32_t>(now - nextToggleMs_) >= 0) {
+            buzzerOn_ = !buzzerOn_;
+            const uint32_t phase = periodMs_ - 100;
+            const uint32_t interval = buzzerOn_ ? 100 : phase;
+            const uint32_t late = now - nextToggleMs_;
+            nextToggleMs_ += interval;
+            if (late >= interval) nextToggleMs_ += (late / interval) * interval;
+        }
+        return buzzerOn_;
+    }
+
+public:
+    WarningOutput update(RiskLevel risk, const ProcessedData& data, uint32_t now) {
+        if (data.fall_detected) {
+            periodMs_ = 0;
+            buzzerOn_ = true;
+            return {true, true};
+        }
+        auto output = getWarningOutput(risk);
+        output.soundAlert = obstacleSound(data, now) ||
+                            (data.battery_low && now % 10000 < 200);
+        return output;
+    }
+    uint32_t buzzerPeriodMs() const { return periodMs_; }
+};
 
 // ESP32 little endian, 16 bytes. 65535 means unavailable.
 struct Frame {

@@ -1,4 +1,4 @@
-
+﻿
 #include "obstacle_detection.h"
 #include <cmath>
 #include <iostream>
@@ -34,6 +34,22 @@ void checkTest(
 int main() {
     const RiskLevel safe = RiskLevel::SAFE;
 
+#if defined(P05_BENCH) && P05_BENCH
+    checkTest("Bench warning entry", 79.9f, 5, true, safe, RiskLevel::WARNING);
+    checkTest("Bench warning boundary", 80, 5, true, safe, RiskLevel::SAFE);
+    checkTest("Bench danger entry", 49.9f, 5, true, safe, RiskLevel::DANGER);
+    checkTest("Bench critical entry", 24.9f, 5, true, safe, RiskLevel::CRITICAL);
+    checkTest("Bench hysteresis warning hold", 85, 5, true,
+              RiskLevel::WARNING, RiskLevel::WARNING);
+    checkTest("Bench hysteresis warning release", 90, 5, true,
+              RiskLevel::WARNING, RiskLevel::SAFE);
+    checkTest("Bench TTC danger", 250, 1.5f, true, safe, RiskLevel::DANGER);
+    checkTest("Bench TTC critical", 250, 0.9f, true, safe, RiskLevel::CRITICAL);
+    checkTest("Bench invalid remains unreliable", NAN, 5, true,
+              safe, RiskLevel::UNRELIABLE);
+    std::cout << "Passed: " << passedTests << "\nFailed: " << failedTests << '\n';
+    return failedTests == 0 ? 0 : 1;
+#else
     const float nanValue =
         std::numeric_limits<float>::quiet_NaN();
 
@@ -42,8 +58,8 @@ int main() {
 
     // 1. BASIC DISTANCE TESTS
 
-    checkTest("Safe distance", 250, 5, true,
-              safe, RiskLevel::SAFE);
+    checkTest("Warning at 250 cm", 250, 5, true,
+              safe, RiskLevel::WARNING);
 
     checkTest("Warning just below 150 cm", 149.9f, 4, true,
               safe, RiskLevel::WARNING);
@@ -51,8 +67,8 @@ int main() {
     checkTest("Danger distance", 80, 3, true,
               safe, RiskLevel::DANGER);
 
-    checkTest("Critical distance", 30, 2, true,
-              safe, RiskLevel::CRITICAL);
+    checkTest("Danger above 20 cm", 30, 2, true,
+              safe, RiskLevel::DANGER);
 
     // 2. TTC TESTS
 
@@ -69,11 +85,11 @@ int main() {
 
     // 4. HYSTERESIS HOLDING TESTS
 
-    checkTest("Critical hysteresis", 60, 3, true,
-              RiskLevel::CRITICAL, RiskLevel::CRITICAL);
+    checkTest("Critical releases above 20 cm", 60, 3, true,
+              RiskLevel::CRITICAL, RiskLevel::DANGER);
 
-    checkTest("Danger hysteresis", 110, 3, true,
-              RiskLevel::DANGER, RiskLevel::DANGER);
+    checkTest("Danger releases above 100 cm", 110, 3, true,
+              RiskLevel::DANGER, RiskLevel::WARNING);
 
     checkTest("Warning held just below 170 cm", 169.9f, 3, true,
               RiskLevel::WARNING, RiskLevel::WARNING);
@@ -93,10 +109,10 @@ int main() {
               safe, RiskLevel::DANGER);
 
     checkTest("Exactly 100 cm", 100, 5, true,
-              safe, RiskLevel::WARNING);
+              safe, RiskLevel::DANGER);
 
     checkTest("Exactly 150 cm", 150, 5, true,
-              safe, RiskLevel::SAFE);
+              safe, RiskLevel::WARNING);
 
     // 6. TTC BOUNDARY TESTS
 
@@ -104,7 +120,7 @@ int main() {
               safe, RiskLevel::DANGER);
 
     checkTest("Exactly 2 seconds TTC", 250, 2, true,
-              safe, RiskLevel::SAFE);
+              safe, RiskLevel::WARNING);
 
     // 7. HYSTERESIS RELEASE TESTS
 
@@ -115,7 +131,7 @@ int main() {
               RiskLevel::DANGER, RiskLevel::WARNING);
 
     checkTest("Warning released at 170 cm", 170, 5, true,
-              RiskLevel::WARNING, RiskLevel::SAFE);
+              RiskLevel::WARNING, RiskLevel::WARNING);
 
     // 8. ADDITIONAL INVALID DATA TESTS
 
@@ -135,7 +151,7 @@ int main() {
               safe, RiskLevel::WARNING);
 
     checkTest("Infinite TTC fallback", 250, infinity, true,
-              safe, RiskLevel::SAFE);
+              safe, RiskLevel::WARNING);
 
     // 9. SEQUENTIAL DISTANCE TESTS
 
@@ -143,8 +159,8 @@ int main() {
 
     // Start at a safe distance
     previous = detectObstacle(250, 5, true, previous);
-    checkTest("Sequence 1 - Safe", 250, 5, true,
-              RiskLevel::SAFE, previous);
+    checkTest("Sequence 1 - Warning", 250, 5, true,
+              RiskLevel::WARNING, previous);
 
     // Obstacle approaches
     checkTest("Sequence 2 - Warning", 140, 5, true,
@@ -172,8 +188,8 @@ int main() {
     checkTest("Sequence 7 - Warning", 125, 5, true,
               RiskLevel::DANGER, previous);
 
-    checkTest("Sequence 8 - Safe", 170, 5, true,
-              previous, RiskLevel::SAFE);
+    checkTest("Sequence 8 - Warning", 170, 5, true,
+              previous, RiskLevel::WARNING);
 
     // FINAL TEST SUMMARY
 
@@ -189,4 +205,5 @@ int main() {
 
     std::cout << "Some tests failed!" << std::endl;
     return 1;
+#endif
 }

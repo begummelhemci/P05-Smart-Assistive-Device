@@ -38,6 +38,7 @@ struct ProcessingConfig {
 
     // Battery
     float batteryLowV = 3.5f;
+    float batteryRecoveryV = 3.6f;
 };
 
 struct ProcessedData {
@@ -108,6 +109,7 @@ private:
 
     ProcessingConfig config_;
     DistanceFilter distance_;
+    bool batteryLow_;
 
     bool hasMotion_;
     uint32_t lastMotionMs_;
