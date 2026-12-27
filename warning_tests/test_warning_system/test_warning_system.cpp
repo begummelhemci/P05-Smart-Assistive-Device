@@ -31,8 +31,8 @@ int main()
   checkTest("Safe - No alerts",
             RiskLevel::SAFE, false, false);
 
-  checkTest("Warning - Vibration only",
-            RiskLevel::WARNING, false, true);
+  checkTest("Warning - Buzzer managed by distance controller",
+            RiskLevel::WARNING, false, false);
 
   checkTest("Danger - Sound and vibration",
             RiskLevel::DANGER, true, true);

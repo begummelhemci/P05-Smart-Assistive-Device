@@ -31,9 +31,12 @@ int main() {
         assert(p.battery_valid == (expectedMv != 65535));
         assert(frame.mv == expectedMv && frame.percent == 255);
         assert(p.battery_low == low && bool(frame.flags & 2) == low);
-        assert(alerts(RiskLevel::SAFE, false, low, 10000).soundAlert == low);
-        assert(!alerts(RiskLevel::SAFE, false, low, 10200).soundAlert);
-        assert(alerts(RiskLevel::DANGER, false, low, 10200).soundAlert);
+        AlertController alerts;
+        assert(alerts.update(RiskLevel::SAFE, p, 10000).soundAlert == low);
+        assert(!alerts.update(RiskLevel::SAFE, p, 10200).soundAlert);
+        p.distance_valid = true;
+        p.distance_cm = 40;
+        assert(alerts.update(RiskLevel::DANGER, p, 10200).soundAlert);
         std::cout << adc << " -> " << frame.mv << " low=" << low << '\n';
     };
     check(2100, 4200, false);

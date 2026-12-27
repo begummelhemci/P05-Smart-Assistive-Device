@@ -216,7 +216,8 @@ void printValue(float value) {
 
 
 // JSON output for team integration
-void printJSON(const SensorData& data, const ProcessedData& p) {
+void printJSON(const SensorData& data, const ProcessedData& p,
+               uint32_t buzzerPeriodMs, bool buzzerOn) {
 
     Serial.print("{\"timestamp_ms\":");
     Serial.print(data.timestamp_ms);
@@ -264,6 +265,16 @@ void printJSON(const SensorData& data, const ProcessedData& p) {
     Serial.print(p.fall_detected ? "true" : "false");
     Serial.print(",\"battery_low\":");
     Serial.print(p.battery_low ? "true" : "false");
+    Serial.print(",\"ttc_s\":");
+    printValue(p.ttc_s);
+    Serial.print(",\"buzzer_period_ms\":");
+    Serial.print(buzzerPeriodMs);
+    Serial.print(",\"buzzer_on\":");
+    Serial.print(buzzerOn ? "true" : "false");
+    Serial.print(",\"motor_on\":");
+    Serial.print(hw::motor && (risk == RiskLevel::DANGER ||
+                               risk == RiskLevel::CRITICAL ||
+                               p.fall_detected) ? "true" : "false");
 
     Serial.printf(",\"risk\":%d}\n", int(risk));
 }
@@ -300,7 +311,7 @@ void setup() {
 void loop() {
     static uint32_t last = 0, ping = 0;
     uint32_t now = millis();
-    if (now - last < 50) { delay(1); return; }
+    if (now - last < 50) return;
     last = now;
     SensorData d{};
     d.timestamp_ms = now;
@@ -317,7 +328,8 @@ void loop() {
     d.battery_valid = isfinite(d.battery_v);
     auto p = processor.update(d);
     risk = detectObstacle(p.distance_cm, p.ttc_s, p.distance_valid, risk);
-    auto output = alerts(risk, p.fall_detected, p.battery_low, now);
+    static AlertController alerts;
+    auto output = alerts.update(risk, p, now);
     if (hw::buzzer) digitalWrite(Pins::BUZZER, output.soundAlert);
     if (hw::motor) digitalWrite(Pins::IN1, output.vibrationAlert);
     if (bleReady) {
@@ -326,5 +338,5 @@ void loop() {
         if (streamChr.getSubscribedCount()) streamChr.notify();
     }
     d.tilt_deg = p.tilt_deg;
-    printJSON(d, p);
+    printJSON(d, p, alerts.buzzerPeriodMs(), output.soundAlert);
 }
